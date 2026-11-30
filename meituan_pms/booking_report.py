@@ -1,7 +1,9 @@
-"""美团 PMS JD01：最近 30 天预计到店的预订中订单（含今天）。"""
+"""美团单 PMS JD01：每轮刷新今天及未来 30 天的预订，首次另补历史。"""
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import os
 import re
 import sys
@@ -28,10 +30,24 @@ def collection_window(today):
     return today - timedelta(days=RECENT_DAYS - 1), today
 
 
-def request_body(org_id, day):
+def standalone_windows(today, initial):
+    last = today + timedelta(days=30)
+    if initial:
+        return [collection_window(today), (today + timedelta(days=1), last)]
+    return [(today, last)]
+
+
+def initial_marker(hotel_id, org_id):
+    destination = [os.getenv(key, "") for key in
+                   ("HOTEL_OTA_MYSQL_HOST", "HOTEL_OTA_MYSQL_PORT", "HOTEL_OTA_MYSQL_DATABASE")]
+    key = hashlib.sha256(json.dumps([*destination, hotel_id, org_id]).encode()).hexdigest()
+    output = Path(os.environ.get("HOTEL_OTA_OUTPUT_DIR") or Path(__file__).resolve().parents[1] / "OTA数据")
+    return output / "meituan_pms" / f"jd01_initial_{key}.done"
+
+
+def request_body(org_id, start, end):
     if not re.fullmatch(r"[0-9]+", org_id):
         raise ValueError("请配置有效的美团 PMS 机构 ID（orgId）")
-    start, end = collection_window(day)
     return {"orgId": org_id, "dateType": "1", "startDate": start.isoformat(), "endDate": end.isoformat(),
             "orderSource": "", "customerCategory": "", "orderStatus": "InProgress", "roomPriceType": "",
             "roomType": "", "prePaymentType": "", "prePayment": False, "analysisChannel": ""}
@@ -53,8 +69,8 @@ def text(value):
     return str(value).strip() if value is not None and str(value).strip() else None
 
 
-def transform(response, org_id, day, snapshot, hotel_id, hotel_name):
-    start, end = collection_window(day)
+def transform(response, org_id, window, snapshot, hotel_id, hotel_name):
+    start, end = window
     if not isinstance(response, dict) or response.get("code") != 10000:
         raise ValueError("JD01 接口业务状态无效")
     data = response.get("data")
@@ -93,30 +109,34 @@ def transform(response, org_id, day, snapshot, hotel_id, hotel_name):
     return rows
 
 
-def collect(cookie, hotel_id, hotel_name, org_id, *, session=None, clock=now_shanghai):
+def collect(cookie, hotel_id, hotel_name, org_id, *, session=None, clock=now_shanghai, windows=None, snapshot=None):
     if not hotel_id or not hotel_name:
         raise ValueError("请配置酒店 ID 和美团 PMS 酒店名称")
     if not cookie.strip() or "\r" in cookie or "\n" in cookie:
         raise ValueError("请先手动登录美团 PMS")
-    snapshot = clock()
-    body = request_body(org_id, snapshot.date())
+    snapshot = snapshot or clock()
+    # 双 PMS 调用方沿用含今天的历史 30 天窗口。
+    if windows is None:
+        windows = [collection_window(snapshot.date())]
     owns = session is None
     session = session or requests.Session()
     session.headers.update({"Cookie": cookie, "Accept": "application/json", "Origin": BASE_URL,
                             "Referer": BASE_URL + "/pms-report/home/report/"})
     try:
-        data = request_json(session, "POST", REPORT_URL, json=body)
-        if clock().date() != snapshot.date():
-            raise ValueError("JD01 采集跨日，本轮不写入")
-        rows = transform(data, org_id, snapshot.date(), snapshot, hotel_id, hotel_name)
+        rows = []
+        for window in windows:
+            data = request_json(session, "POST", REPORT_URL, json=request_body(org_id, *window))
+            if clock().date() != snapshot.date():
+                raise ValueError("JD01 采集跨日，本轮不写入")
+            rows.extend(transform(data, org_id, window, snapshot, hotel_id, hotel_name))
         return rows, snapshot
     finally:
         if owns:
             session.close()
 
 
-def sync_mysql(rows, hotel_id, snapshot, connection=None):
-    start_day, end_day = collection_window(snapshot.date())
+def sync_mysql(rows, hotel_id, snapshot, window, connection=None):
+    start_day, end_day = window
     if not hotel_id or any(row.get("hotel_id") != hotel_id or row.get("source_platform") != SOURCE
                            or row.get("snapshot_time") != snapshot or row.get("booking_status") not in STATUSES
                            or not start_day <= row["arrival_time"].date() <= end_day for row in rows):
@@ -160,16 +180,24 @@ def sync_mysql(rows, hotel_id, snapshot, connection=None):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="美团 PMS JD01 最近 30 天预订中订单采集（含今天）")
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true", help="只查询并校验，不连接数据库")
     args = parser.parse_args(argv)
     try:
         hotel_id = os.environ.get("HOTEL_ID", "").strip()
+        org_id = os.environ.get("MEITUAN_PMS_ORG_ID", "").strip()
+        marker = initial_marker(hotel_id, org_id)
+        initial = not marker.is_file()
+        snapshot = now_shanghai()
+        windows = standalone_windows(snapshot.date(), initial)
         rows, snapshot = collect(os.environ.get("MEITUAN_PMS_COOKIE", ""), hotel_id,
-                                 os.environ.get("MEITUAN_PMS_HOTEL_NAME", "").strip(),
-                                 os.environ.get("MEITUAN_PMS_ORG_ID", "").strip())
+                                 os.environ.get("MEITUAN_PMS_HOTEL_NAME", "").strip(), org_id,
+                                 windows=windows, snapshot=snapshot, clock=now_shanghai)
         if not args.dry_run:
-            sync_mysql(rows, hotel_id, snapshot)
+            sync_mysql(rows, hotel_id, snapshot, (windows[0][0], windows[-1][1]))
+            if initial:
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.touch()
         print(f"美团 PMS JD01 {'校验' if args.dry_run else '入库'}完成：{len(rows)} 条房型预订记录")
         return 0
     except (ValueError, RuntimeError) as exc:

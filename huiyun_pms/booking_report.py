@@ -1,6 +1,6 @@
-"""慧云 JD01：首次最近30天，后续当天，保留90天。"""
+"""慧云 JD01：每轮刷新今天及未来30天，首次同时回补历史。"""
 import argparse
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -29,11 +29,14 @@ def main():
     checkpoint = output / 'jd01_checkpoints.json'
     checkpoints = json.loads(checkpoint.read_text(encoding='utf-8')) if checkpoint.exists() else {}
     now = datetime.now(ZoneInfo('Asia/Shanghai')).replace(tzinfo=None)
-    start, end = collection_window(now.date(), key in checkpoints)
-    payload = request(f'booking|{start.isoformat()}|{end.isoformat()}', timeout=240)
-    if payload.get('hotel_code') != context['hotel_code']:
-        raise ValueError('慧云查询期间酒店已切换')
-    rows = transform(payload, hotel_id, now, start, end)
+    start, today = collection_window(now.date(), key in checkpoints)
+    end = today + timedelta(days=30)
+    rows = []
+    for first, last in ((start, today), (today + timedelta(days=1), end)):
+        payload = request(f'booking|{first}|{last}', timeout=240)
+        if payload.get('hotel_code') != context['hotel_code']:
+            raise ValueError('慧云查询期间酒店已切换')
+        rows.extend(transform(payload, hotel_id, now, first, last))
     if not args.dry_run:
         sync_mysql(rows, hotel_id, start, end, now)
         output.mkdir(parents=True, exist_ok=True)

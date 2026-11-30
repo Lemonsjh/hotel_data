@@ -146,15 +146,8 @@ def page_access_issue(page: Any) -> str:
     return ""
 
 
-def capture_json_responses(
-    page_url: str,
-    endpoints: dict[str, str],
-    timeout_seconds: int = 45,
-    cookies_by_url: dict[str, str] | None = None,
-) -> dict[str, Any]:
-    """Open a stable Meituan page and collect its own JSON responses by path."""
-    captured: dict[str, Any] = {}
-
+@contextmanager
+def capture_page(cookies_by_url):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, chromium_sandbox=True)
         context = browser.new_context(locale="zh-CN")
@@ -166,6 +159,22 @@ def capture_json_responses(
         if cookies:
             context.add_cookies(cookies)
         page = context.pages[0] if context.pages else context.new_page()
+        try:
+            yield page
+        finally:
+            context.close()
+            browser.close()
+
+
+def capture_json_responses(
+    page_url: str,
+    endpoints: dict[str, str],
+    timeout_seconds: int = 45,
+    cookies_by_url: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Open a stable Meituan page and collect its own JSON responses by path."""
+    captured: dict[str, Any] = {}
+    with capture_page(cookies_by_url) as page:
 
         def on_response(response: Any) -> None:
             if response.status != 200:
@@ -188,8 +197,6 @@ def capture_json_responses(
             return {name: response.json() for name, response in captured.items()}
         finally:
             page.remove_listener("response", on_response)
-            context.close()
-            browser.close()
 
 
 def capture_json_response_with_payload(

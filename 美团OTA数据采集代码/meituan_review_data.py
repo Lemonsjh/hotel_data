@@ -9,14 +9,14 @@ from copy import copy
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import requests
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from meituan_config import MEITUAN_EB_COOKIE, MEITUAN_ME_COOKIE, PARTNER_ID, POI_ID, USER_AGENT
-from meituan_page_capture import capture_json_responses
+from meituan_page_capture import capture_page
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ota_mysql_writer import OUTPUT_DIR, sync_table
@@ -409,6 +409,51 @@ def collect(
     return overview_rows, ranking_rows
 
 
+def capture_review_scores():
+    responses = {}
+
+    def remember(response):
+        url = urlsplit(response.url)
+        endpoint = url.path.rsplit("/", 1)[-1]
+        if response.status == 200 and endpoint in ("contrast", "contrastNew"):
+            platform = parse_qs(url.query).get("platform", [""])[0]
+            responses.setdefault(platform, {})[endpoint] = response
+
+    scores = {}
+    with capture_page({"https://me.meituan.com/": MEITUAN_ME_COOKIE,
+                       "https://eb.meituan.com/": MEITUAN_EB_COOKIE}) as page:
+        page.on("response", remember)
+        page.goto(COMMENT_PAGE_URL, wait_until="domcontentloaded", timeout=60000)
+        for platform, label in (("1", "美团"), ("0", "大众点评")):
+            if platform == "0":
+                page.get_by_text("点评评价", exact=True).click(timeout=45000)
+            candidates = responses.setdefault(platform, {})
+            for _ in range(90):
+                if candidates:
+                    break
+                page.wait_for_timeout(500)
+            if len(candidates) == 1:
+                page.wait_for_timeout(1000)
+            payloads = {}
+            for endpoint, response in list(candidates.items()):
+                try:
+                    payloads[endpoint] = extract_contrast_payload(response.json(), label)
+                except (ValueError, MeituanReviewError):
+                    continue
+            for endpoint in ("contrastNew", "contrast"):
+                data = payloads.get(endpoint, {})
+                if isinstance(to_number(data.get("score")), (int, float)) and all(
+                    isinstance(sub_score(data, title), (int, float)) for title in ("位置", "设施", "服务", "卫生")
+                ):
+                    # 统计和印象排行沿用旧接口字段，仅用选中的响应更新评分。
+                    scores[platform] = {**data, **payloads.get("contrast", {}),
+                                        "score": data["score"], "subScores": data["subScores"]}
+                    break
+            else:
+                raise MeituanReviewError(f"{label}未返回完整评价评分，本轮不更新")
+    return scores
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Meituan review data crawler.")
     parser.add_argument("--self-test", action="store_true", help="Parse built-in sample data; no request.")
@@ -419,19 +464,12 @@ def main() -> None:
     else:
         if not MEITUAN_ME_COOKIE:
             raise RuntimeError("Please set MEITUAN_ME_COOKIE or MEITUAN_COOKIE in meituan_config.py")
-        captures = capture_json_responses(
-            COMMENT_PAGE_URL,
-            {"meituan": "/contrast", "dianping": "/contrastNew"},
-            cookies_by_url={
-                "https://me.meituan.com/": MEITUAN_ME_COOKIE,
-                "https://eb.meituan.com/": MEITUAN_EB_COOKIE,
-            },
-        )
+        scores = capture_review_scores()
         client = MeituanReviewClient(MEITUAN_ME_COOKIE)
         overview_rows, ranking_rows = collect(
-            extract_contrast_payload(captures["meituan"], "Meituan"),
+            scores["1"],
             client.get_ranking(args.ranking_url),
-            extract_contrast_payload(captures["dianping"], "Dianping"),
+            scores["0"],
         )
     excel_path = save_to_excel(overview_rows, ranking_rows)
     print(f"review_overview rows={len(overview_rows)}")

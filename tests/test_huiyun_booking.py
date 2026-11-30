@@ -67,6 +67,13 @@ class HuiyunBookingTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]['room_count'], 1)
 
+    def test_void_zero_room_placeholder_only(self):
+        void = dict(account('1', '', 0, '作废'), rm_typ='', rm_nums=0)
+        self.assertEqual(self.rows([void]), [])
+        for changes in ({'AcctStus': '预订'}, {'rm_nums': 1}, {'rm_num': '101'}, {'rt_amt': 10}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.rows([{**void, **changes}])
+
     def test_database_replaces_only_date_and_source_with_90_day_retention(self):
         conn = MagicMock()
         cursor = conn.cursor.return_value.__enter__.return_value
@@ -90,7 +97,7 @@ class HuiyunBookingTests(unittest.TestCase):
         conn.rollback.assert_called_once()
         conn.commit.assert_not_called()
 
-    def test_empty_first_success_marks_initialized_and_next_queries_today(self):
+    def test_first_and_subsequent_runs_include_next_30_days(self):
         class Clock:
             @classmethod
             def now(cls, zone):
@@ -109,8 +116,10 @@ class HuiyunBookingTests(unittest.TestCase):
             booking_report.main()
             booking_report.main()
             self.assertEqual(calls, ['booking_context', 'booking|2026-10-07|2026-11-05',
-                                     'booking_context', 'booking|2026-11-05|2026-11-05'])
+                                     'booking|2026-11-06|2026-12-05', 'booking_context',
+                                     'booking|2026-11-05|2026-11-05', 'booking|2026-11-06|2026-12-05'])
             self.assertEqual(sync.call_count, 2)
+            self.assertEqual(sync.call_args.args[2:4], (date(2026, 11, 5), date(2026, 12, 5)))
             self.assertTrue(json.loads((Path(folder) / 'huiyun/jd01_checkpoints.json').read_text(encoding='utf-8')))
 
     def test_failed_database_write_does_not_mark_initial_backfill_complete(self):
@@ -119,7 +128,10 @@ class HuiyunBookingTests(unittest.TestCase):
             def now(cls, zone):
                 return datetime(2026, 11, 5, 12)
         def request(command, **kwargs):
-            return {'hotel_code': '255201'} if command == 'booking_context' else payload([])
+            if command == 'booking_context':
+                return {'hotel_code': '255201'}
+            _, begin, end = command.split('|')
+            return {**payload([]), 'start_date': begin, 'end_date': end}
         with tempfile.TemporaryDirectory(dir=ROOT) as folder, patch.dict(os.environ, {
                 'HOTEL_ID': 'hotel', 'HOTEL_OTA_MYSQL_DATABASE': 'database', 'HOTEL_OTA_OUTPUT_DIR': folder}), \
              patch.object(sys, 'argv', ['booking_report.py']), patch.object(booking_report, 'datetime', Clock), \

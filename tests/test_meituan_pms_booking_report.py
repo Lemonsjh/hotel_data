@@ -1,4 +1,5 @@
 """JD01 最近 30 天预订中快照、同订单多房型、合法空结果和失败保护。"""
+import tempfile
 import subprocess
 import sys
 import unittest
@@ -14,6 +15,7 @@ import booking_report as report
 class MeituanPmsBookingTests(unittest.TestCase):
     def setUp(self):
         self.now = datetime(2026, 10, 28, 11)
+        self.window = report.collection_window(self.now.date())
         self.item = {"orderNo": "TEST-ORDER", "orderDate": "2026-10-14", "contractName": "测试联系人",
                      "source": "中介", "customerLevel": "测试渠道", "estArriveTime": "2026-10-28 15:00:00",
                      "estDepatureTime": "2026-10-29 14:00:00", "roomType": "测试大床房", "roomCount": 1,
@@ -25,7 +27,7 @@ class MeituanPmsBookingTests(unittest.TestCase):
                         "endDate": "2026-10-28", "dateType": None}, "dataList": self.items}}
 
     def rows(self):
-        return report.transform(self.payload, "123", self.now.date(), self.now, "hotel", "测试酒店")
+        return report.transform(self.payload, "123", self.window, self.now, "hotel", "测试酒店")
 
     def test_same_order_multitype_rows_are_preserved_and_booking_date_is_not_arrival(self):
         rows = self.rows()
@@ -36,7 +38,7 @@ class MeituanPmsBookingTests(unittest.TestCase):
         self.assertIsNone(rows[0]["prepayment"])
 
     def test_request_uses_thirty_day_window_and_keeps_progress_filter(self):
-        body = report.request_body("123", self.now.date())
+        body = report.request_body("123", *self.window)
         self.assertEqual((body["dateType"], body["startDate"], body["endDate"], body["orderStatus"]),
                          ("1", "2026-09-29", "2026-10-28", "InProgress"))
         with patch.object(report, "request_json", return_value=self.payload) as request:
@@ -94,7 +96,7 @@ class MeituanPmsBookingTests(unittest.TestCase):
         connection = MagicMock()
         cursor = connection.cursor.return_value.__enter__.return_value
         cursor.fetchall.return_value = [("测试大床房", "ROOM-1"), ("测试双床房", "ROOM-2"), ("测试双床房", "ROOM-3")]
-        report.sync_mysql(self.rows(), "hotel", self.now, connection)
+        report.sync_mysql(self.rows(), "hotel", self.now, self.window, connection)
         sql, params = cursor.execute.call_args_list[1].args
         self.assertIn("source_platform=%s", sql)
         self.assertIn("booking_status IN (%s, %s)", sql)
@@ -109,7 +111,7 @@ class MeituanPmsBookingTests(unittest.TestCase):
     def test_empty_snapshot_refreshes_thirty_days_and_cleans_expired_history_without_inserts(self):
         connection = MagicMock()
         cursor = connection.cursor.return_value.__enter__.return_value
-        report.sync_mysql([], "hotel", self.now, connection)
+        report.sync_mysql([], "hotel", self.now, self.window, connection)
         self.assertEqual(cursor.execute.call_count, 2)
         refresh_sql, refresh_params = cursor.execute.call_args_list[0].args
         self.assertIn("DELETE FROM `jd01_booking_detail`", refresh_sql)
@@ -125,7 +127,7 @@ class MeituanPmsBookingTests(unittest.TestCase):
             with self.subTest(snapshot=snapshot):
                 connection = MagicMock()
                 cursor = connection.cursor.return_value.__enter__.return_value
-                report.sync_mysql([], "hotel", snapshot, connection)
+                report.sync_mysql([], "hotel", snapshot, report.collection_window(snapshot.date()), connection)
                 sql, params = cursor.execute.call_args.args
                 self.assertEqual(sql, "DELETE FROM `jd01_booking_detail` WHERE hotel_id=%s "
                                  "AND source_platform=%s AND arrival_time < %s")
@@ -138,7 +140,7 @@ class MeituanPmsBookingTests(unittest.TestCase):
         cursor.fetchall.return_value = []
         cursor.execute.side_effect = [None, None, RuntimeError("cleanup failed")]
         with self.assertRaises(RuntimeError):
-            report.sync_mysql(self.rows(), "hotel", self.now, connection)
+            report.sync_mysql(self.rows(), "hotel", self.now, self.window, connection)
         cursor.executemany.assert_called_once()
         connection.commit.assert_not_called()
         connection.rollback.assert_called_once()
@@ -149,7 +151,7 @@ class MeituanPmsBookingTests(unittest.TestCase):
         cursor.fetchall.return_value = []
         cursor.executemany.side_effect = RuntimeError("insert failed")
         with self.assertRaises(RuntimeError):
-            report.sync_mysql(self.rows(), "hotel", self.now, connection)
+            report.sync_mysql(self.rows(), "hotel", self.now, self.window, connection)
         connection.commit.assert_not_called()
         connection.rollback.assert_called_once()
 
@@ -160,3 +162,37 @@ class MeituanPmsBookingTests(unittest.TestCase):
         result = subprocess.run([sys.executable, str(ROOT / "meituan_pms/booking_report.py"), "--help"],
                                 capture_output=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", errors="replace"))
+
+    def test_standalone_empty_bootstrap_and_next_round(self):
+        calls = []
+
+        def reply(session, method, url, *, json):
+            calls.append((json["startDate"], json["endDate"]))
+            return {"code": 10000, "data": {"variables": json, "dataList": []}}
+
+        env = {"HOTEL_ID": "hotel", "MEITUAN_PMS_HOTEL_NAME": "测试酒店",
+               "MEITUAN_PMS_ORG_ID": "123", "MEITUAN_PMS_COOKIE": "test"}
+        with tempfile.TemporaryDirectory() as directory, patch.dict(report.os.environ, env, HOTEL_OTA_OUTPUT_DIR=directory), \
+                patch.object(report, "request_json", side_effect=reply), patch.object(report, "sync_mysql") as sync:
+            # Use the same fixed clock for window selection and the post-request midnight check.
+            with patch.object(report, "now_shanghai", return_value=self.now):
+                self.assertEqual(report.main(["--dry-run"]), 0)
+                sync.assert_not_called()
+                self.assertEqual(report.main([]), 0)
+                self.assertEqual(report.main([]), 0)
+            initial = [("2026-09-29", "2026-10-28"), ("2026-10-29", "2026-11-27")]
+            self.assertEqual(calls, initial * 2 + [("2026-10-28", "2026-11-27")])
+            self.assertEqual([call.args[3] for call in sync.call_args_list], [
+                (self.window[0], self.now.date() + timedelta(days=30)),
+                (self.now.date(), self.now.date() + timedelta(days=30))])
+
+    def test_failed_future_query_does_not_write_or_finish_backfill(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(report.os.environ, HOTEL_OTA_OUTPUT_DIR=directory,
+                HOTEL_ID="hotel", MEITUAN_PMS_HOTEL_NAME="测试", MEITUAN_PMS_ORG_ID="123", MEITUAN_PMS_COOKIE="test"), \
+                patch.object(report, "now_shanghai", return_value=self.now), \
+                patch.object(report, "request_json", side_effect=[self.payload, RuntimeError("请求失败")]) as req, \
+                patch.object(report, "sync_mysql") as sync:
+            self.assertEqual(report.main([]), 1)
+            self.assertEqual(req.call_count, 2)
+            sync.assert_not_called()
+            self.assertFalse(report.initial_marker("hotel", "123").exists())

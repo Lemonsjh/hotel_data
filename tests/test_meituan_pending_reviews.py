@@ -1,5 +1,6 @@
 import sys
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
@@ -14,6 +15,41 @@ def page(index, ids, count=12):
 
 
 class MeituanPendingTests(unittest.TestCase):
+    def test_reply_batch_checks_pending_once_and_uses_submit_result(self):
+        tasks = [dict(id=i, review_id=str(i), reply_content="谢谢", channel_source="meituan")
+                 for i in range(1, 5)]
+        with ExitStack() as stack:
+            def mock(name, **kwargs):
+                return stack.enter_context(patch.object(reply, name, **kwargs))
+            mock("POI_ID", new="1")
+            mock("BIZ_ACCOUNT_ID", new="2")
+            mock("fail_interrupted_tasks")
+            mock("claim_tasks", return_value=tasks)
+            mock("review_reply_state", side_effect=[False, False, True, False])
+            client = mock("ReplyClient").return_value
+            pending_list = mock("collect_channel", return_value=[("1",), ("2",)])
+            complete = mock("complete_task")
+            failed = mock("fail_task")
+            self.assertEqual(reply.run("hotel", 10, None), 1)
+            pending_list.assert_called_once()
+            self.assertEqual([c.args[0] for c in client.reply.call_args_list], ["1", "2"])
+            client.platform_reply_state.assert_not_called()
+            self.assertEqual([c.kwargs["newly_replied"] for c in complete.call_args_list], [True, True, False])
+            self.assertEqual(failed.call_args.args[0], 4)
+
+    def test_reply_requires_http_and_business_success(self):
+        client = reply.ReplyClient.__new__(reply.ReplyClient)
+        client.page = Mock()
+        with patch.object(reply, "BIZ_ACCOUNT_ID", "2"):
+            for status, code in [(200, 0), (200, 10000), (200, None), (200, False), (200, 500), (503, 0)]:
+                with self.subTest(status=status, code=code):
+                    client.page.evaluate.return_value = {"status": status, "body": {"code": code}}
+                    if status == 200 and type(code) is int and code in (0, 10000):
+                        client.reply("1", "谢谢", 1)
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            client.reply("1", "谢谢", 1)
+
     def test_paginate_by_pending_count_and_clear_empty_dianping(self):
         client = Mock()
         client.fetch_page.side_effect = [page(1, range(1, 11)), page(2, [11, 12]), page(1, [])]

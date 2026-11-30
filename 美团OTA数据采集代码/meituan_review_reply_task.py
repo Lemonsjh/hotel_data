@@ -13,7 +13,8 @@ from meituan_config import BIZ_ACCOUNT_ID, PARTNER_ID, POI_ID, USER_AGENT
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ota_mysql_writer import connect_mysql
-from meituan_pending_reviews import PENDING_TABLE
+from meituan_pending_reviews import PENDING_TABLE, collect_channel
+from meituan_review_detail_data import ReviewListReader
 from pending_review_store import channel_lock, table_exists
 from meituan_page_capture import browser_profile_lock, page_access_issue, profile_path
 
@@ -150,40 +151,6 @@ class ReplyClient:
             self.close()
             raise
 
-    def platform_reply_state(self, review_id: str, review_platform: int) -> bool | None:
-        offset = 1
-        while True:
-            query = urlencode({
-                "poiId": POI_ID, "partnerId": PARTNER_ID, "platform": review_platform,
-                "tag": "", "keywords": "", "replyType": 0, "offset": offset, "limit": 10,
-                "bizAccountId": BIZ_ACCOUNT_ID, "yodaReady": "h5", "csecplatform": 4,
-                "csecversion": "4.2.4",
-            })
-            payload = self.page.evaluate(
-                """async url => {
-                    const response = await fetch(url, {
-                        credentials: 'include',
-                        headers: {
-                            'X-Requested-With': 'XMLHttpRequest',
-                            'Request-Page-Source': 'ME'
-                        }
-                    });
-                    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-                    return await response.json();
-                }""",
-                f"{COMMENT_LIST_URL}?{query}",
-            )
-            if payload.get("code") != 10000:
-                raise RuntimeError(f"Review confirmation failed: code={payload.get('code')}")
-            comments = (payload.get("data") or {}).get("commentList") or []
-            for item in comments:
-                if str(item.get("id") or "") == review_id:
-                    return bool(item.get("replyId") or str(item.get("bizReply") or "").strip())
-            if len(comments) < 10 or offset * 10 >= int(payload["data"]["total"]):
-                break
-            offset += 1
-        return None
-
     def reply(self, review_id: str, content: str, review_platform: int) -> None:
         if not review_id.isdigit():
             raise ValueError("review_id must be numeric for Meituan replies")
@@ -219,7 +186,7 @@ class ReplyClient:
             {"url": url, "payload": payload},
         )
         code = result["body"].get("code")
-        if result["status"] >= 400 or code not in (0, 10000):
+        if not 200 <= result["status"] < 300 or type(code) is not int or code not in (0, 10000):
             message = result["body"].get("msg") or result["body"].get("message") or f"HTTP {result['status']}"
             raise RuntimeError(f"Meituan reply failed: code={code}, message={message}")
 
@@ -253,29 +220,42 @@ def run(hotel_id: str, limit: int, task_id: int | None) -> int:
     failed = 0
     try:
         client = ReplyClient()
+        pending_by_channel = {}
+        channel_errors = {}
+        for channel in dict.fromkeys(task["channel_source"] for task in tasks):
+            try:
+                reader = ReviewListReader(client.page, COMMENT_LIST_URL, CHANNEL_PLATFORMS[channel])
+                label = "美团" if channel == "meituan" else "大众点评"
+                pending_by_channel[channel] = {row[0] for row in collect_channel(reader, label, channel)}
+            except Exception as exc:
+                channel_errors[channel] = str(exc)
         for task in tasks:
+            stage = "提交前查询"
             try:
                 channel_source = task["channel_source"]
+                if channel_source in channel_errors:
+                    raise RuntimeError(channel_errors[channel_source])
                 review_platform = CHANNEL_PLATFORMS.get(channel_source)
                 if review_platform is None:
                     raise RuntimeError(f"Unsupported Meituan review channel: {channel_source}")
                 local_state = review_reply_state(hotel_id, task["review_id"], channel_source)
                 if local_state is None:
                     raise RuntimeError("Review was not found in the collected Meituan review table")
-                state = client.platform_reply_state(task["review_id"], review_platform)
-                if state:
+                if task["review_id"] not in pending_by_channel[channel_source]:
+                    if not local_state:
+                        raise RuntimeError("平台待回复列表中未找到该评论，本地明细也未确认已回复")
                     complete_task(hotel_id, task, newly_replied=False)
                     print(f"Reply task {task['id']} already completed")
                     continue
+                stage = "提交回复"
                 client.reply(task["review_id"], task["reply_content"], review_platform)
-                if client.platform_reply_state(task["review_id"], review_platform) is not True:
-                    raise RuntimeError("Reply request returned but platform confirmation was not found")
+                stage = "同步数据库"
                 complete_task(hotel_id, task, newly_replied=True)
                 print(f"Reply task {task['id']} completed")
             except Exception as exc:
                 failed += 1
-                fail_task(task["id"], str(exc))
-                print(f"Reply task {task['id']} failed: {exc}")
+                fail_task(task["id"], f"{stage}：{exc}")
+                print(f"Reply task {task['id']} failed: {stage}：{exc}")
     finally:
         if client:
             client.close()

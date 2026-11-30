@@ -39,6 +39,10 @@ def transform(payload, hotel_id, snapshot, start, end):
         if not room_type and clean(item.get('AcctStus')) == '团队':
             continue  # 团队主账户不代表客房，明细另有房型账户。
         room, share = clean(item.get('rm_num')), clean(item.get('shr_num'))
+        # 慧云会保留已作废的零房数空账户，这些账户没有客房明细。
+        if (clean(item.get('AcctStus')) == '作废' and not room_type and not room
+                and str(item.get('rm_nums')).strip() == '0' and price(item.get('rt_amt')) == 0):
+            continue
         arrival, departure = timestamp(item.get('arr_dt')), timestamp(item.get('dpt_dt'))
         if not account or not order or room_type not in types or not clean(types[room_type]):
             raise ValueError('慧云预订账号、预订号或房型缺失')

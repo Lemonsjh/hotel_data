@@ -66,33 +66,11 @@ COMMENT_PAGE_URL = "https://me.meituan.com/ebooking/merchant/comment-manage-reac
 MEITUAN_FIRST_FULL_HISTORY_MAX_PAGES = 30
 
 
-class MeituanReviewDetailClient:
-    def __init__(self, cookie: str, api_url: str = API_URL, platform: int = 1):
-        self.endpoint = api_url.split("?", 1)[0]
+class ReviewListReader:
+    def __init__(self, page, endpoint, platform):
+        self.page = page
+        self.endpoint = endpoint
         self.platform = platform
-        self.playwright = sync_playwright().start()
-        self.browser = self.playwright.chromium.launch(headless=True)
-        self.context = self.browser.new_context(user_agent=USER_AGENT, viewport={"width": 1440, "height": 1000})
-        parsed = SimpleCookie()
-        parsed.load(cookie)
-        cookies = [
-            {"name": name, "value": morsel.value, "domain": ".meituan.com", "path": "/"}
-            for name, morsel in parsed.items()
-        ]
-        if not cookies:
-            self.close()
-            raise RuntimeError("MEITUAN_ME_COOKIE is empty or invalid")
-        self.context.add_cookies(cookies)
-        self.page = self.context.new_page()
-        try:
-            with self.page.expect_response(
-                lambda response: self.endpoint in response.url and "replyType=0" in response.url,
-                timeout=45000,
-            ):
-                self.page.goto(COMMENT_PAGE_URL, wait_until="domcontentloaded", timeout=60000)
-        except Exception:
-            self.close()
-            raise
 
     def fetch_page(self, offset: int, limit: int, *, reply_type: int = 0) -> dict[str, Any]:
         query = urlencode(
@@ -125,6 +103,33 @@ class MeituanReviewDetailClient:
         if payload.get("code") != 10000:
             raise RuntimeError(f"Review detail request failed: code={payload.get('code')}")
         return payload
+
+
+class MeituanReviewDetailClient(ReviewListReader):
+    def __init__(self, cookie: str, api_url: str = API_URL, platform: int = 1):
+        self.playwright = sync_playwright().start()
+        self.browser = self.playwright.chromium.launch(headless=True)
+        self.context = self.browser.new_context(user_agent=USER_AGENT, viewport={"width": 1440, "height": 1000})
+        parsed = SimpleCookie()
+        parsed.load(cookie)
+        cookies = [
+            {"name": name, "value": morsel.value, "domain": ".meituan.com", "path": "/"}
+            for name, morsel in parsed.items()
+        ]
+        if not cookies:
+            self.close()
+            raise RuntimeError("MEITUAN_ME_COOKIE is empty or invalid")
+        self.context.add_cookies(cookies)
+        super().__init__(self.context.new_page(), api_url.split("?", 1)[0], platform)
+        try:
+            with self.page.expect_response(
+                lambda response: self.endpoint in response.url and "replyType=0" in response.url,
+                timeout=45000,
+            ):
+                self.page.goto(COMMENT_PAGE_URL, wait_until="domcontentloaded", timeout=60000)
+        except Exception:
+            self.close()
+            raise
 
     def close(self) -> None:
         for resource in ("context", "browser", "playwright"):
