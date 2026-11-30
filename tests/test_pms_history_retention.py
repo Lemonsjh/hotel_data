@@ -112,7 +112,7 @@ class PMSHistoryRetentionTests(unittest.TestCase):
                         module.sync_jy01(rows, db)
                     elif index == 4:
                         with patch.object(module.pymysql, "connect", return_value=db):
-                            module.sync_mysql(rows, module.checkout_cutoff(rows[0]["snapshot_time"].date()))
+                            module.sync_mysql(rows, module.arrival_window(rows[0]["snapshot_time"].date(), True))
                     else:
                         module.sync_mysql(rows, db)
                 else:
@@ -131,6 +131,7 @@ class PMSHistoryRetentionTests(unittest.TestCase):
         expired = "2000-01" if column == "period_month" else datetime(2000, 1, 1)
         base = {**row, column: expired}
         if table == "jd01_booking_detail":
+            base["arrival_time"] = datetime(2000, 1, 1)
             base["departure_time"] = datetime(2000, 1, 2)
         elif table == "rs01_room_revenue_daily":
             base["checkout_time"] = datetime(2000, 1, 2)
@@ -167,7 +168,8 @@ class PMSHistoryRetentionTests(unittest.TestCase):
                     cutoff = capture.execute.call_args.args[1][-1]
                     boundary = {**rows[0], column: cutoff}
                     if table == "jd01_booking_detail":
-                        boundary["departure_time"] = datetime(2000, 1, 2)
+                        boundary["arrival_time"] = cutoff
+                        boundary["departure_time"] = cutoff
                         boundary["order_id"] = "boundary"
                     if table == "rs01_room_revenue_daily":
                         boundary["checkout_time"] = datetime(2000, 1, 2)

@@ -31,7 +31,7 @@ class BypmsJd01Tests(unittest.TestCase):
         }], [{
             "contractId": 123, "roomTypeName": "PMS房型名", "checkIn": "2026-09-23",
             "checkOut": "2026-09-27", "state": "P",
-        }], date(2026, 8, 23), datetime(2026, 9, 23, 11))
+        }], (date(2026, 9, 23), date(2026, 10, 23)), datetime(2026, 9, 23, 11))
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["order_id"], "123")
         self.assertEqual(rows[0]["room_type_name"], "PMS房型名")
@@ -41,13 +41,14 @@ class BypmsJd01Tests(unittest.TestCase):
 
     def test_empty_result_and_ambiguous_room_type(self):
         module = target()
-        self.assertEqual(module.transform([], [], date(2026, 8, 23), datetime.now()), [])
+        window = (date(2026, 9, 23), date(2026, 10, 23))
+        self.assertEqual(module.transform([], [], window, datetime.now()), [])
         row = {"id": 1, "state": "X", "checkIn": "2026-09-23", "checkOut": "2026-09-24"}
         nights = [
             {"contractId": 1, "roomTypeName": "A", "checkIn": "2026-09-23", "checkOut": "2026-09-24"},
             {"contractId": 1, "roomTypeName": "B", "checkIn": "2026-09-23", "checkOut": "2026-09-24"},
         ]
-        result = module.transform([row], nights, date(2026, 8, 23), datetime.now())
+        result = module.transform([row], nights, window, datetime.now())
         self.assertIsNone(result[0]["room_type_name"])
         self.assertEqual(result[0]["room_count"], 2)
         self.assertEqual(result[0]["booking_status"], "未知(X)")
@@ -92,7 +93,7 @@ class BypmsJd01Tests(unittest.TestCase):
         session = Session()
         contracts, _ = module.fetch_contracts(session, date(2026, 8, 23))
         self.assertEqual(session.request, {
-            "contractState": "D", "checkOut": "2026-08-23", "_pidx": 1, "_pageSize": 20,
+            "contractState": "D", "checkIn": "2026-08-23", "_pidx": 1, "_pageSize": 20,
         })
         self.assertEqual([row["state"] for row in contracts], ["D"])
 
@@ -113,11 +114,16 @@ class BypmsJd01Tests(unittest.TestCase):
 
         self.assertEqual(module.fetch_contracts(Session(), date(2026, 8, 23)), ([], []))
 
-    def test_checkout_cutoff_is_one_calendar_month_ago(self):
+    def test_arrival_window_filters_by_checkin_including_both_boundaries(self):
         module = target()
-        self.assertEqual(module.checkout_cutoff(date(2026, 9, 23)), date(2026, 8, 23))
-        self.assertEqual(module.checkout_cutoff(date(2026, 3, 31)), date(2026, 2, 28))
-        self.assertEqual(module.checkout_cutoff(date(2026, 1, 31)), date(2025, 12, 31))
+        today = date(2026, 12, 15)
+        window = module.arrival_window(today, False)
+        self.assertEqual(window, (today, date(2027, 1, 14)))
+        self.assertEqual(module.arrival_window(today, True), (date(2026, 11, 16), window[1]))
+        contracts = [{"id": i, "checkIn": day, "checkOut": "2027-01-16"}
+                     for i, day in enumerate(["2026-12-14", "2026-12-15", "2027-01-14 23:59:59", "2027-01-15"], 1)]
+        rows = module.transform(contracts, [], window, datetime(2026, 12, 15))
+        self.assertEqual([r["order_id"] for r in rows], ["2", "3"])
 
 
 if __name__ == "__main__":

@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import sys
-from calendar import monthrange
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -23,11 +24,15 @@ TIMEOUT = int(os.environ.get("BYPMS_TIMEOUT_SECONDS", "30"))
 SOURCE = "PMS（宝寓）"
 TABLE = "jd01_booking_detail"
 
-def checkout_cutoff(today: date) -> date:
-    index = today.year * 12 + today.month - 2
-    year, month = divmod(index, 12)
-    month += 1
-    return date(year, month, min(today.day, monthrange(year, month)[1]))
+def arrival_window(today: date, initial: bool) -> tuple[date, date]:
+    return (today - timedelta(days=29) if initial else today), today + timedelta(days=30)
+
+
+def initial_marker() -> Path:
+    db = mysql_config()
+    key = json.dumps([db["host"], db["port"], db["database"], HOTEL_ID])
+    output = Path(os.environ.get("HOTEL_OTA_OUTPUT_DIR") or Path(__file__).resolve().parents[1] / "OTA数据")
+    return output / "bypms" / f"jd01_arrival_{hashlib.sha256(key.encode()).hexdigest()}.done"
 
 
 def mysql_config() -> dict[str, Any]:
@@ -65,7 +70,7 @@ def fetch_contracts(session: requests.Session, cutoff: date) -> tuple[list[dict]
     for page in range(1, 501):
         response = session.post(
             URL,
-            json={"contractState": "D", "checkOut": cutoff.isoformat(),
+            json={"contractState": "D", "checkIn": cutoff.isoformat(),
                   "_pidx": page, "_pageSize": 20},
             headers={"Accept": "application/json", "Cookie": COOKIE,
                      "Referer": "https://www.bypms.cn/console/contract/", "User-Agent": "Mozilla/5.0"},
@@ -88,7 +93,9 @@ def fetch_contracts(session: requests.Session, cutoff: date) -> tuple[list[dict]
             raise RuntimeError("ByPMS contract result changed during pagination")
         contracts.extend(item for item in batch if isinstance(item, dict))
         nights.extend(item for item in batch_nights if isinstance(item, dict))
-        if len(contracts) >= total:
+        if len(contracts) > total:
+            raise RuntimeError("ByPMS contract API returned more orders than reported")
+        if len(contracts) == total:
             return contracts, nights
         if not batch:
             raise RuntimeError("ByPMS contract API ended before total was reached")
@@ -111,8 +118,9 @@ def room_count(nights: list[dict]) -> int | None:
     return highest
 
 
-def transform(contracts: list[dict], nights: list[dict], cutoff: date,
+def transform(contracts: list[dict], nights: list[dict], window: tuple[date, date],
               snapshot: datetime) -> list[dict[str, Any]]:
+    start, end = window
     by_contract: dict[str, list[dict]] = defaultdict(list)
     for night in nights:
         by_contract[str(night.get("contractId"))].append(night)
@@ -122,11 +130,13 @@ def transform(contracts: list[dict], nights: list[dict], cutoff: date,
         order_id = str(contract.get("id") or "").strip()
         arrival = parse_datetime(contract.get("checkIn"))
         departure = parse_datetime(contract.get("checkOut"))
-        if not order_id or not arrival or not departure or departure.date() < cutoff:
+        if not order_id or not arrival or not departure or departure.date() < start:
             raise RuntimeError("ByPMS contract lacks order ID or expected checkout date")
         if order_id in seen:
             raise RuntimeError("ByPMS contract API returned duplicate order IDs")
         seen.add(order_id)
+        if not start <= arrival.date() <= end:
+            continue
         related = by_contract[order_id]
         names = {str(item.get("roomTypeName") or "").strip() for item in related}
         names.discard("")
@@ -151,7 +161,8 @@ def transform(contracts: list[dict], nights: list[dict], cutoff: date,
     return rows
 
 
-def sync_mysql(rows: list[dict[str, Any]], cutoff: date) -> None:
+def sync_mysql(rows: list[dict[str, Any]], window: tuple[date, date]) -> None:
+    start, end = window
     columns = tuple(rows[0]) if rows else (
         "hotel_name", "hotel_id", "source_platform", "order_id", "booking_time", "contact",
         "guest_source", "member_level", "arrival_time", "departure_time", "room_type_name",
@@ -164,8 +175,8 @@ def sync_mysql(rows: list[dict[str, Any]], cutoff: date) -> None:
         with connection.cursor() as cursor:
             cursor.execute(
                 f"DELETE FROM `{TABLE}` WHERE hotel_id=%s AND source_platform=%s "
-                "AND departure_time >= %s",
-                (HOTEL_ID, SOURCE, cutoff),
+                "AND arrival_time >= %s AND arrival_time < %s",
+                (HOTEL_ID, SOURCE, start, end + timedelta(days=1)),
             )
             if rows:
                 cursor.executemany(sql, rows)
@@ -181,13 +192,19 @@ def sync_mysql(rows: list[dict[str, Any]], cutoff: date) -> None:
 def main() -> int:
     if not COOKIE or not HOTEL_ID:
         raise RuntimeError("BYPMS_COOKIE or HOTEL_ID is empty")
-    snapshot = datetime.now()
-    cutoff = checkout_cutoff(snapshot.date())
+    snapshot = datetime.now(timezone(timedelta(hours=8))).replace(tzinfo=None)
+    marker = initial_marker()
+    initial = not marker.is_file()
+    window = arrival_window(snapshot.date(), initial)
     with requests.Session() as session:
-        contracts, nights = fetch_contracts(session, cutoff)
-    rows = transform(contracts, nights, cutoff, snapshot)
-    sync_mysql(rows, cutoff)
-    print(f"ByPMS JD01 synced: checkout_since={cutoff} rows={len(rows)}")
+        # checkIn 是入住日期下限；窗口结束日期在转换时过滤。
+        contracts, nights = fetch_contracts(session, window[0])
+    rows = transform(contracts, nights, window, snapshot)
+    sync_mysql(rows, window)
+    if initial:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
+    print(f"ByPMS JD01 synced: checkin={window[0]}..{window[1]} rows={len(rows)}")
     return 0
 
 
