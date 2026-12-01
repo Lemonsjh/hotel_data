@@ -15,7 +15,7 @@ from foxhis_common import cleanup_history
 from foxhis_sql import JD01_TABLE, JD01_ORDERS_QUERY, JD01_LEDGER_QUERY, JD01_RATE_QUERY
 
 SUMMARY_FILE = "foxhis_jd01_summary.json"
-STATUS = {"R": "预订", "I": "在住", "O": "已离店"}
+STATUS = {"R": "预订", "I": "在住", "O": "已离店", "S": "挂账"}
 COLUMNS = ["hotel_name", "hotel_id", "source_platform", "order_id", "booking_time", "contact", "guest_source", "member_level",
            "arrival_time", "departure_time", "room_type_name", "room_type_id", "room_count", "price_type", "room_price",
            "prepayment", "guarantee_method", "booking_status", "hold_time", "remarks", "operator_name", "snapshot_time"]

@@ -22,7 +22,7 @@ class JD01Tests(unittest.TestCase):
         self.config = Config(hotel_id="TEST",hotel_name="测试酒店")
         self.records = [self.order("OLD","D"), self.order("OLD","O","history"),
                         self.order("LIVE","I"), self.order("FUTURE","R",count="2"),
-                        self.order("UNKNOWN","S"), self.order("ZERO","O","history")]
+                        self.order("UNKNOWN","D"), self.order("ZERO","O","history")]
         self.ledger = [dict(folio_no="OLD",line_no="1",amount="100.01",nights="2"),
                        dict(folio_no="ZERO",line_no="1",amount="80",nights="0")]
         self.rates = [self.rate("LIVE"),self.rate("FUTURE",quantity="2")]
@@ -71,7 +71,9 @@ class JD01Tests(unittest.TestCase):
             self.assertEqual(summary['archived_duplicates_removed'],1)
 
     def test_unknown_fields_and_zero_nights_stay_null(self):
-        rows,summary=self.build()
+        rows,summary=self.build(records=[*self.records, self.order("CITY_LEDGER", "S")])
+        self.assertEqual(next(r for r in rows if r["order_id"] == "CITY_LEDGER")["booking_status"], "挂账")
+        self.assertEqual(summary["unmapped_statuses"], {"D": 1})
         for row in rows:
             for field in summary['nullable_fields']:self.assertIsNone(row[field])
         unknown=next(r for r in rows if r['order_id']=='UNKNOWN')
