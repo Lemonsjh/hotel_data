@@ -48,9 +48,11 @@ def month_start(value: date, offset: int = 0) -> date:
 
 
 def collection_months(today: date, initial: bool) -> list[date]:
+    if not initial:
+        return [month_start(today - timedelta(days=1))]
     current = month_start(today)
-    months = [month_start(current, offset) for offset in (0, -1, -2)] if initial else [current]
-    return months + [month_start(value, -12) for value in months] if initial else months
+    months = [month_start(current, offset) for offset in (0, -1, -2)]
+    return months + [month_start(value, -12) for value in months]
 
 
 def month_end(month: date, today: date) -> date:

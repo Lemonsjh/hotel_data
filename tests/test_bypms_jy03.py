@@ -22,6 +22,17 @@ def load_target():
 
 
 class BypmsJy03Tests(unittest.TestCase):
+    def test_incremental_month_covers_yesterday_on_rollover(self):
+        target = load_target()
+        for today, start, end in [
+            (date(2026, 12, 1), date(2026, 11, 1), date(2026, 11, 30)),
+            (date(2027, 1, 1), date(2026, 12, 1), date(2026, 12, 31)),
+            (date(2026, 12, 2), date(2026, 12, 1), date(2026, 12, 1)),
+        ]:
+            with self.subTest(today=today):
+                self.assertEqual(target.collection_months(today, False), [start])
+                self.assertEqual(target.month_end(start, today), end)
+
     def test_initial_months_include_three_current_and_three_last_year(self):
         target = load_target()
         months = target.collection_months(date(2026, 9, 23), True)
