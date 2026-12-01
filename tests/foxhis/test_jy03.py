@@ -65,6 +65,10 @@ class JY03Tests(unittest.TestCase):
         self.assertEqual(jy.collection_months(date(2026, 1, 5), False), [date(2026, 1, 1), date(2025, 1, 1)])
 
     def test_closed_period_same_day_prior_year_and_first_day_empty(self):
+        for today, ends in [(date(2027, 1, 1), [date(2026, 12, 31), date(2025, 12, 31)]),
+                            (date(2025, 3, 1), [date(2025, 2, 28), date(2024, 2, 29)])]:
+            months = jy.collection_months(today, False)
+            self.assertEqual([jy.month_end(m, today) for m in months], ends)
         self.assertEqual(jy.month_end(date(2026, 9, 1), self.stamp.date()), date(2026, 9, 30))
         self.assertEqual(jy.month_end(date(2025, 10, 1), self.stamp.date()), date(2025, 10, 2))
         self.assertEqual(jy.month_end(date(2023, 2, 1), date(2024, 2, 29)), date(2023, 2, 28))

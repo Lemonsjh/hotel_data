@@ -72,6 +72,22 @@ class MeituanPmsMonthlyReportTests(unittest.TestCase):
         with patch.object(report, "request_json", return_value=self.payload), self.assertRaises(ValueError):
             report.collect("cookie", "hotel", "酒店", "123", initial=False, snapshot=self.now, session=MagicMock())
 
+    def test_standalone_main_requests_yesterdays_month_and_keeps_snapshot_time(self):
+        env = {"HOTEL_ID": "hotel", "MEITUAN_PMS_COOKIE": "test", "MEITUAN_PMS_HOTEL_NAME": "酒店",
+               "MEITUAN_PMS_ORG_ID": "123"}
+        for stamp, month in [(datetime(2026, 12, 1), "2026-11"), (datetime(2027, 1, 1), "2026-12"),
+                             (datetime(2027, 1, 2), "2027-01")]:
+            self.item["businessDateMonth"] = month
+            with self.subTest(stamp=stamp), patch.dict(report.os.environ, env), \
+                    patch.object(report, "now_shanghai", return_value=stamp), \
+                    patch.object(report, "needs_initial_backfill", return_value=False), \
+                    patch.object(report, "request_json", return_value=self.payload) as request, \
+                    patch.object(report, "sync_mysql") as sync:
+                self.assertEqual(report.main([]), 0)
+                self.assertEqual(request.call_args.kwargs["json"]["year"], int(month[:4]))
+                row, = sync.call_args.args[0]
+                self.assertEqual((row["period_month"], row["snapshot_time"]), (month, stamp))
+
     def test_initial_detection_uses_only_current_hotel_source_and_total_dimension(self):
         conn = MagicMock()
         cursor = conn.cursor.return_value.__enter__.return_value

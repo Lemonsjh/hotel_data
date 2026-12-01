@@ -193,9 +193,9 @@ def merge_jy03(left: list[dict], right: list[dict], hotel_id: str, hotel_name: s
     _same_hotel([*left, *right], hotel_id)
     left_months, right_months = _index(left, "period_month"), _index(right, "period_month")
     shared = set(left_months) & set(right_months)
-    current = snapshot.strftime("%Y-%m")
-    if current not in shared:
-        raise ValueError("本月经营月报有一侧没有数据，本轮不写入")
+    target = (snapshot.date() - timedelta(days=1)).strftime("%Y-%m")
+    if target not in shared:
+        raise ValueError(f"{target} 经营月报有一侧没有数据，本轮不写入")
     omitted = sorted((set(left_months) | set(right_months)) - shared)
     if omitted:
         print("INFO [jy03] 以下月份不是两侧都有，本轮不写入：" + "、".join(omitted))

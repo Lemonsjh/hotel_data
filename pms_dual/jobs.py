@@ -65,13 +65,17 @@ def run_monthly(clock=now_shanghai, initial: bool | None = None) -> list[dict]:
     if initial is None:
         initial = needs_month_backfill(hotel_id, snapshot)
     cookie, hotel_id, org_id = _ids(hotel_id, name)
-    meituan = collect_monthly(cookie, hotel_id, name, org_id, initial=initial, snapshot=snapshot)
+    yesterday = snapshot.date() - timedelta(days=1)
+    meituan = collect_monthly(cookie, hotel_id, name, org_id, initial=initial, snapshot=snapshot,
+                              report_date=yesterday)
     remember("meituan", "jy03")
-    start = date(snapshot.year - 1, 1, 1) if initial else snapshot.date().replace(day=1)
-    # 月接口的截止日期必须落在当前月，否则整段回空。当前月含今天，和美团月报一致。
+    start = date(snapshot.year - 1, 1, 1) if initial else yesterday.replace(day=1)
+    # Rezen 月接口要求截止日在当前月。月初可能多返回新月份，只汇总截至昨日的月份。
     end = snapshot.date()
     stats = fetch_months(start, end) if end >= start else {}
-    rezen = [month_row(month, item, hotel_id, name, snapshot) for month, item in sorted(stats.items())]
+    target_month = yesterday.strftime("%Y-%m")
+    rezen = [month_row(month, item, hotel_id, name, snapshot) for month, item in sorted(stats.items())
+             if month <= target_month]
     remember("rezen", "jy03")
     return merge_jy03(meituan, rezen, hotel_id, name, snapshot)
 

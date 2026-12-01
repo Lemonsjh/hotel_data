@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""抓取 JY03 月报：首次补采两年，日常仅更新当前月。"""
+"""抓取 JY03 月报：首次补采两年，日常更新昨日所属月。"""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import argparse
 import json
 import os
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -157,8 +157,9 @@ def fetch_jy03(backfill: bool = False) -> bool:
     if not backfill and needs_initial_backfill(now.year - 1):
         backfill = True
         print("ℹ️ 检测到去年 JY03 数据为空，本次自动补采当前年和去年")
-    years = (now.year, now.year - 1) if backfill else (now.year,)
-    allowed_months = [] if backfill else [f"{now:%Y-%m}"]
+    yesterday = now.date() - timedelta(days=1)
+    years = (now.year, now.year - 1) if backfill else (yesterday.year,)
+    allowed_months = [] if backfill else [f"{yesterday:%Y-%m}"]
     session = requests.Session()
     session.cookies.update(cookies)
     session.headers.update(pms_utils.request_headers(REPORT_URL))
@@ -174,6 +175,10 @@ def fetch_jy03(backfill: bool = False) -> bool:
                 data = request_with_retry(session, api_url, dict(template, year=year))
             if data is None:
                 raise RuntimeError(f"JY03 {year} 年数据查询失败")
+            if not backfill:
+                summary = data["data"]["data"]["monthSummaryDetailList"]
+                if not any(item.get("businessDateMonth") == allowed_months[0] for item in summary):
+                    raise RuntimeError(f"JY03 未返回 {allowed_months[0]} 的总营业指标")
             data["_query"] = {"year": year}
             reports.append(data)
             if index < len(years):
@@ -187,7 +192,7 @@ def fetch_jy03(backfill: bool = False) -> bool:
             ),
             encoding="utf-8",
         )
-        print(f"✅ JY03 已保存：模式={'补采两年' if backfill else '仅更新当前月'}")
+        print(f"✅ JY03 已保存：{'补采两年' if backfill else allowed_months[0]}")
         return True
     except Exception as exc:
         print(f"❌ JY03 采集失败: {exc}")

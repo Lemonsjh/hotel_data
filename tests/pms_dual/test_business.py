@@ -2,6 +2,7 @@
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 import unittest
+from unittest.mock import patch
 
 from meituan_pms.daily_report import collection_dates
 from meituan_pms.performance_report import collection_dates as performance_dates
@@ -76,6 +77,24 @@ class BusinessMergeTest(unittest.TestCase):
         self.assertEqual(merged[0]["maintain_rooms"], 5)
         self.assertEqual(merged[0]["room_nights"], Decimal("30"))
         self.assertEqual(merged[0]["occupancy_rate"], Decimal("40.00"))
+
+    def test_january_first_fetches_december_from_both_platforms(self):
+        from pms_dual import jobs
+        stamp = datetime(2027, 1, 1, 9)
+        stats = {"room_count": 30, "maintain_rooms": 0, "nights": 10, "revenue": "100"}
+        left = month_row("2026-12", stats, "h1", "酒店", stamp)
+        with (patch.object(jobs, "hotel_context", return_value=("h1", "酒店")),
+              patch.object(jobs, "_ids", return_value=("cookie", "h1", "org")),
+              patch.object(jobs, "remember"),
+              patch.object(jobs, "collect_monthly", return_value=[left]) as mt,
+              patch.object(jobs, "fetch_months", return_value={"2026-12": stats, "2027-01": stats}) as rz):
+            rows = jobs.run_monthly(lambda: stamp, initial=False)
+            self.assertEqual(mt.call_args.kwargs["report_date"], date(2026, 12, 31))
+            rz.assert_called_once_with(date(2026, 12, 1), stamp.date())
+            self.assertEqual([(r["period_month"], r["snapshot_time"]) for r in rows], [("2026-12", stamp)])
+            rz.return_value = {"2027-01": stats}
+            with self.assertRaises(ValueError):
+                jobs.run_monthly(lambda: stamp, initial=False)
 
     def test_performance_adds_components_before_recalculating_rates(self):
         days = performance_dates(STAMP.date())

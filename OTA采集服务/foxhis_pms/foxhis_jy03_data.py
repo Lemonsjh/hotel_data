@@ -1,4 +1,4 @@
-"""西软 JY03 总营业指标：首次六个月，后续刷新本月及去年同期。"""
+"""西软 JY03 总营业指标：首次六个月，后续刷新昨日所属月及去年同期。"""
 from __future__ import annotations
 
 import sys
@@ -28,7 +28,7 @@ def month_start(value: date, offset: int = 0) -> date:
 
 
 def collection_months(today: date, initial: bool) -> list[date]:
-    months = [month_start(today, n) for n in (0, -1, -2)] if initial else [month_start(today)]
+    months = [month_start(today, n) for n in (0, -1, -2)] if initial else [month_start(today - timedelta(days=1))]
     return months + [month_start(m, -12) for m in months]
 
 
@@ -131,13 +131,13 @@ def fetch_rows(config: Config, snapshot: datetime, initial: bool) -> tuple[list[
         params = {"start_date": month.strftime("%Y%m%d"), "end_date": (end + timedelta(days=1)).strftime("%Y%m%d")}
         records = query(JY03_DAILY_QUERY.format(**params), config, timeout=120)
         if not records:
-            if month == month_start(snapshot.date()):
-                raise FoxhisError("JY03 本月日结数据缺失。")
+            if month == months[0]:
+                raise FoxhisError(f"JY03 {month:%Y-%m} 日结数据缺失。")
             missing.append(month.strftime("%Y-%m")); continue
         try:
             month_rows, audit = build_month(records, config, month, end, snapshot)
         except FoxhisError as exc:
-            if month != month_start(snapshot.date()) and "缺日或缺指标" in str(exc):
+            if month != months[0] and "缺日或缺指标" in str(exc):
                 missing.append(month.strftime("%Y-%m"))
                 continue
             raise

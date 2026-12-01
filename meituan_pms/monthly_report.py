@@ -1,10 +1,11 @@
-"""美团 PMS 月报：首次本年及去年已有月份，日常只刷新本月总营业指标。"""
+"""美团 PMS 月报：首次采本年及去年已有月份，单 PMS 日常刷新昨日所属月。"""
 from __future__ import annotations
 
 import argparse
 import os
 import re
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 import requests
@@ -50,7 +51,7 @@ def request_body(org_id, year):
             "showCustomerPointRate": True, "showChannelPointRate": True}
 
 
-def transform(response, org_id, year, snapshot, hotel_id, hotel_name, *, initial):
+def transform(response, org_id, year, snapshot, hotel_id, hotel_name, *, initial, report_date=None):
     if not isinstance(response, dict) or response.get("code") != 10000:
         raise ValueError("月报接口业务状态无效")
     envelope = response.get("data")
@@ -59,7 +60,7 @@ def transform(response, org_id, year, snapshot, hotel_id, hotel_name, *, initial
     if not isinstance(items, list):
         raise ValueError("月报总营业指标缺失")
     rows, seen = [], set()
-    current_month = snapshot.strftime("%Y-%m")
+    current_month = (report_date or snapshot).strftime("%Y-%m")
     for item in items:
         if not isinstance(item, dict):
             raise ValueError("月报总营业指标无效")
@@ -88,13 +89,14 @@ def transform(response, org_id, year, snapshot, hotel_id, hotel_name, *, initial
     return sorted(rows, key=lambda row: row["period_month"])
 
 
-def collect(cookie, hotel_id, hotel_name, org_id, *, initial, snapshot=None, session=None):
+def collect(cookie, hotel_id, hotel_name, org_id, *, initial, snapshot=None, session=None, report_date=None):
     if not hotel_id or not hotel_name:
         raise ValueError("请配置酒店 ID 和美团 PMS 酒店名称")
     if not cookie.strip() or "\r" in cookie or "\n" in cookie:
         raise ValueError("请先手动登录美团 PMS")
     snapshot = snapshot or now_shanghai()
-    years = [snapshot.year, snapshot.year - 1] if initial else [snapshot.year]
+    report_date = report_date or snapshot.date()
+    years = [snapshot.year, snapshot.year - 1] if initial else [report_date.year]
     bodies = [request_body(org_id, year) for year in years]
     owns = session is None
     session = session or requests.Session()
@@ -104,9 +106,11 @@ def collect(cookie, hotel_id, hotel_name, org_id, *, initial, snapshot=None, ses
         rows = []
         for year, body in zip(years, bodies):
             data = request_json(session, "POST", REPORT_URL, json=body)
-            rows.extend(transform(data, org_id, year, snapshot, hotel_id, hotel_name, initial=initial))
-        if not rows or (not initial and not any(row["period_month"] == snapshot.strftime("%Y-%m") for row in rows)):
-            raise ValueError("月报未返回目标月份，保留旧数据")
+            rows.extend(transform(data, org_id, year, snapshot, hotel_id, hotel_name,
+                                  initial=initial, report_date=report_date))
+        if not rows:
+            raise ValueError("月报未返回目标月份，保留旧数据" if initial else
+                             f"月报未返回目标月份 {report_date:%Y-%m}，保留旧数据")
         return sorted(rows, key=lambda row: row["period_month"])
     finally:
         if owns:
@@ -158,7 +162,8 @@ def main(argv=None):
         initial = True if args.dry_run else needs_initial_backfill(hotel_id, snapshot)
         rows = collect(os.environ.get("MEITUAN_PMS_COOKIE", ""), hotel_id,
                        os.environ.get("MEITUAN_PMS_HOTEL_NAME", "").strip(),
-                       os.environ.get("MEITUAN_PMS_ORG_ID", "").strip(), initial=initial, snapshot=snapshot)
+                       os.environ.get("MEITUAN_PMS_ORG_ID", "").strip(), initial=initial, snapshot=snapshot,
+                       report_date=None if initial else snapshot.date() - timedelta(days=1))
         if not args.dry_run:
             sync_mysql(rows)
         print(f"美团 PMS 月报总营业指标{'校验' if args.dry_run else '入库'}完成：{len(rows)} 个月")
