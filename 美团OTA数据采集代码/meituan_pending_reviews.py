@@ -68,7 +68,10 @@ def main():
         except Exception as exc:
             failed = True
             reason = str(exc) if isinstance(exc, (ValueError, RuntimeError)) else type(exc).__name__
-            print(f"{label}待回复同步失败：{reason}", flush=True)
+            if reason.startswith("OTA_AUTH_REQUIRED[meituan]: "):
+                print(f"RuntimeError: {reason}", flush=True)
+            else:
+                print(f"{label}待回复同步失败：{reason}", flush=True)
     return int(failed)
 
 

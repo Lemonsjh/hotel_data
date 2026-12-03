@@ -15,6 +15,7 @@ from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 
 import runner
+from ota_login_alerts import record_verified_login
 from login_diagnostics import LoginDiagnostics
 from promotion_login_cookie import watch_promotion_cookie
 from hotel_name_probe import probe as probe_hotel
@@ -395,6 +396,7 @@ def save_cookies(platform: str, context: Any) -> int:
     if platform == "meituan":
         save_login_session(context, section["me_cookie"], section["eb_cookie"])
     runner.save_json(runner.CONFIG_PATH, settings)
+    record_verified_login(settings, platform)
     return count
 
 

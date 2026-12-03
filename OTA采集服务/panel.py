@@ -372,8 +372,9 @@ def config_section(settings: dict[str, Any], section: dict[str, Any]) -> str:
         heading_actions = ""
         platform_actions = f"<div class='ota-platform-actions'>{actions}</div>"
 
+    login_target = f'id="config-{section_key}" tabindex="-1"' if section_key in {"meituan", "ctrip"} else ""
     return f"""
-    <section class="panel config-card config-{esc(section_key)}" data-pms-card="{esc(section_key)}">
+    <section class="panel config-card config-{esc(section_key)}" data-pms-card="{esc(section_key)}" {login_target}>
       <div class="config-heading">
         <div>
           <div class="config-kicker">{badge}</div>

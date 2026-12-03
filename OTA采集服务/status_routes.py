@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from flask import redirect, request, url_for
+from flask import redirect, render_template, request, url_for
 
+import ota_login_alerts
 import runner
 import program_update_routes
 from price_routes import PRICE_STOP_PATH, price_scheduler_status, start_price_scheduler
@@ -27,6 +28,7 @@ def register(app) -> None:
     def index() -> str:
         status = runner.reconcile_stale_run()
         settings = runner.load_settings()
+        login_alerts = ota_login_alerts.load_alerts(settings)
         scheduler = manual_scheduler_status()
         price_scheduler = price_scheduler_status()
         reply_scheduler = reply_scheduler_status()
@@ -172,7 +174,8 @@ def register(app) -> None:
             or reply_scheduler_state in {"executing", "stopping"}
             or promotion_scheduler_state in {"executing", "stopping"}
         )
-        refresh_delay = 2000 if should_refresh else 15000 if scheduler.get("alive") and scheduler_state == "waiting" else 0
+        waiting = scheduler.get("alive") and scheduler_state == "waiting"
+        refresh_delay = 2000 if should_refresh else 15000 if waiting or login_alerts else 0
         scheduler_html = f"""
 <div class="grid scheduler-grid">
   <section class="panel" style="padding:16px 20px">
@@ -215,6 +218,7 @@ def register(app) -> None:
   <div class="metric"><div class="label">运行中 / 待执行</div><div class="value">{running_count} / {pending_count}</div><div class="muted">{esc(current_task)}</div></div>
 </section>
 {warning_html}
+{render_template('ota_login_alerts.html', alerts=login_alerts)}
 <section class="panel">
   <div style="display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:14px">
     <div>

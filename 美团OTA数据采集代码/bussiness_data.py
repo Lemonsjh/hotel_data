@@ -8,6 +8,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from meituan_config import MEITUAN_EB_COOKIE, PARTNER_ID, POI_ID, USER_AGENT
+from meituan_login_detection import check_main_login_response
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ota_mysql_writer import sync_meituan_business_metrics_hourly, sync_metric_history
@@ -60,6 +61,7 @@ class MeituanDashboardClient:
         }
     def _get_api(self, url, params):
         resp = requests.get(url, params=params, headers=self.headers, timeout=30)
+        check_main_login_response(resp, url)
         resp.raise_for_status()
         resp.encoding = "utf-8"
         endpoint = urlsplit(url).path
@@ -73,7 +75,10 @@ class MeituanDashboardClient:
             message = str(data.get("message") or data.get("msg") or "无错误提示")[:200]
             status = data.get("status", "缺失")
             code = data.get("code", "无")
-            raise RuntimeError(f"美团接口 {endpoint} 响应异常：status={status}, code={code}, message={message}")
+            detail = f"美团接口 {endpoint} 响应异常：status={status}, code={code}, message={message}"
+            if (code in (401, "401") or status in (401, "401")) and message == "请重新登录":
+                raise RuntimeError(f"OTA_AUTH_REQUIRED[meituan]: {detail}")
+            raise RuntimeError(detail)
         return data
     def get_dashboard(self, poi_id=POI_ID, partner_id=PARTNER_ID, date_range=1):
         params = {

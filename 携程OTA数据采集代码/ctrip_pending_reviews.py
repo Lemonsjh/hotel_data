@@ -96,7 +96,10 @@ def sync_pending_reviews(client, hotel_id, expected_hotel=""):
             except Exception as exc:
                 failed = True
                 error = str(exc) if isinstance(exc, CtripReviewDetailError) else type(exc).__name__
-                print(f"携程待回复 {channel}: 同步失败：{error}", flush=True)
+                if isinstance(exc, RuntimeError) and str(exc).startswith("OTA_AUTH_REQUIRED[ctrip]: "):
+                    print(f"RuntimeError: {exc}", flush=True)
+                else:
+                    print(f"携程待回复 {channel}: 同步失败：{error}", flush=True)
     return int(failed)
 
 

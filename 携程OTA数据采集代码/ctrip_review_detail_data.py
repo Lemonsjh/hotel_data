@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import requests
+from ctrip_common import check_login_url
 from ctrip_config import COOKIE, DEFAULT_HOTEL_NAME, EXTRA_HEADERS, PLATFORM_SCOPE, USER_AGENT
 from ctrip_review_detail_storage import save_outputs, upsert_mysql
 
@@ -71,6 +72,7 @@ class CtripReviewDetailClient:
             json=build_payload(page_index, page_size, channel_source, pending=pending),
             timeout=30,
         )
+        check_login_url(response.url)
         response.raise_for_status()
         try:
             payload = response.json()

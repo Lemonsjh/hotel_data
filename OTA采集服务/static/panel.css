@@ -410,6 +410,29 @@ button.reset-config:hover { color: #fff; background: #ad3028; }
 textarea { min-height: 74px; resize: vertical; }
 .muted { color: var(--muted); font-size: 13px; }
 .warning { color: var(--warn); background: var(--warn-bg); padding: 10px 12px; border-radius: 8px; margin: 8px 0; }
+.ota-login-alert-card {
+  margin: 0 0 16px;
+  padding: 0 14px;
+  border: 1px solid #eddbac;
+  border-radius: 10px;
+}
+.ota-login-alert-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px 0;
+}
+.ota-login-alert-row + .ota-login-alert-row { border-top: 1px solid #eddbac; }
+.ota-login-alert-row strong { display: block; font-size: 14px; }
+.ota-login-alert-row a:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
+.config-card:target { scroll-margin-top: 16px; }
+@media (min-width: 1720px) and (min-height: 540px) {
+  #collection-status { position: relative; }
+  .ota-login-alerts { position: absolute; top: 0; right: calc(100% + 18px); width: 220px; }
+  .ota-login-alert-row { flex-direction: column; align-items: flex-start; }
+}
 .success { color: var(--good); background: var(--good-bg); padding: 10px 12px; border-radius: 8px; margin: 8px 0; }
 .detect-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 details { border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,.72); margin-bottom: 18px; }

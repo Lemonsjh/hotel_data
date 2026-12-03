@@ -18,6 +18,7 @@ from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from meituan_config import BIZ_ACCOUNT_ID, HOTEL_NAME, MEITUAN_ME_COOKIE, PARTNER_ID, POI_ID, USER_AGENT
+from meituan_login_detection import check_main_login_url
 from meituan_review_overview_sync import extract_overview_counts, sync_overview_counts
 from ota_mysql_writer import DB_CONFIG, OUTPUT_DIR
 
@@ -127,8 +128,11 @@ class MeituanReviewDetailClient(ReviewListReader):
                 timeout=45000,
             ):
                 self.page.goto(COMMENT_PAGE_URL, wait_until="domcontentloaded", timeout=60000)
+                check_main_login_url(self.page.url)
         except Exception:
+            page_url = self.page.url
             self.close()
+            check_main_login_url(page_url)
             raise
 
     def close(self) -> None:

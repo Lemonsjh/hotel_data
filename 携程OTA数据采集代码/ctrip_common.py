@@ -4,6 +4,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import requests
 from openpyxl import Workbook
@@ -22,6 +23,14 @@ CHANNEL_SOURCE = "携程"
 
 class CtripApiError(RuntimeError):
     pass
+
+
+def check_login_url(url: object) -> None:
+    if not isinstance(url, str):
+        return
+    parsed = urlsplit(url)
+    if parsed.hostname == "ebooking.ctrip.com" and parsed.path.rstrip("/") in {"/login", "/login/index", "/login/index.html"}:
+        raise RuntimeError("OTA_AUTH_REQUIRED[ctrip]: Ctrip login session redirected to the login page")
 
 
 class CtripClient:
@@ -48,11 +57,13 @@ class CtripClient:
 
     def get_json(self, path_or_url: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         response = self.session.get(self._url(path_or_url), params=params, timeout=30)
+        check_login_url(response.url)
         response.raise_for_status()
         return self._decode_json(response)
 
     def post_json(self, path_or_url: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         response = self.session.post(self._url(path_or_url), json=payload or {}, timeout=30)
+        check_login_url(response.url)
         response.raise_for_status()
         return self._decode_json(response)
 

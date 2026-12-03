@@ -10,10 +10,11 @@ from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit
+from urllib.parse import parse_qsl, urlencode
 
 from playwright.sync_api import sync_playwright
 from meituan_config import MEITUAN_EB_COOKIE, MEITUAN_ME_COOKIE, MEITUAN_PROMOTION_COOKIE
+from meituan_login_detection import check_main_login_url, check_promotion_login
 from meituan_page_capture import browser_profile_lock, cookie_entries, page_access_issue
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -173,13 +174,14 @@ def request_page(context: Any, page: Any, period_start: date, period_end: date, 
         for _ in range(PAGE_WAIT_SECONDS * 2):
             if responses:
                 break
+            check_main_login_url(page.url)
             if issue := page_access_issue(page):
+                if issue == "请重新登录":
+                    check_promotion_login(page)
                 raise RuntimeError(f"Promotion performance page requires manual action: {issue}")
             page.wait_for_timeout(500)
         if not responses:
-            if any(urlsplit(frame.url).hostname == "epassport.meituan.com" and "/oauth-login" in urlsplit(frame.url).path
-                   for frame in page.frames):
-                raise RuntimeError("美团推广后台未完成登录/授权；请在日常 Edge 进入推广页面，将 ebmidas.dianping.com 请求中的 Cookie 保存到“推广后台 Cookie”。")
+            check_promotion_login(page)
             safe_page_url = page.url.split("?", 1)[0]
             raise RuntimeError(
                 "Promotion performance page did not issue a data request "

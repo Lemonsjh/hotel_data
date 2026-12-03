@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
+from ctrip_common import check_login_url
 from ctrip_config import COOKIE, DEFAULT_HOTEL_NAME, USER_AGENT
 from ctrip_goods_price_mapping import CtripGoodsClient, normalize_products
 from ctrip_business_travel_status import business_travel_status
@@ -75,6 +76,7 @@ def dismiss_overlays(page: Any) -> None:
 
 
 def ensure_logged_in(page: Any) -> None:
+    check_login_url(page.url)
     url = page.url.lower()
     if any(marker in url for marker in ("/login", "passport", "security", "verify")):
         raise RuntimeError(f"Ctrip login session is invalid or requires verification: {page.url}")

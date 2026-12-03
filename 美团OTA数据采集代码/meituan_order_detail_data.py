@@ -15,6 +15,7 @@ from pymysql.err import ProgrammingError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from meituan_config import HOTEL_NAME, MEITUAN_EB_COOKIE, PARTNER_ID, POI_ID, USER_AGENT
+from meituan_login_detection import check_main_login_response
 from ota_mysql_writer import OUTPUT_DIR, connect_mysql, sync_order_detail_history
 
 API_URL = "https://eb.meituan.com/api/v1/ebooking/orders"
@@ -67,6 +68,7 @@ def request_page(client: requests.Session, start: date, end: date, offset: int) 
         )
     except requests.RequestException:
         raise RuntimeError("美团订单接口连接失败") from None
+    check_main_login_response(response, API_URL)
     if response.status_code != 200:
         raise RuntimeError(f"美团订单接口 HTTP {response.status_code}")
     payload = response.json()

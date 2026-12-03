@@ -674,6 +674,7 @@ def run_task(name: str, settings: dict[str, Any], status: dict[str, Any]) -> dic
                 if index:
                     with log_path.open("a", encoding="utf-8") as log:
                         log.write(f"\n\n=== PMS 子采集：{script.name} ===\n")
+                task_started = time.time_ns()
                 completed = run_streamed(
                     [py, str(script), *extra_args],
                     cwd=str(script.parent if item_platform == "pms" else base_dir),
@@ -687,9 +688,18 @@ def run_task(name: str, settings: dict[str, Any], status: dict[str, Any]) -> dic
                     should_cancel=run_stop_requested,
                 )
                 result["return_code"] = completed.return_code
+                if item_platform in {"meituan", "ctrip"}:
+                    import ota_login_alerts
+
+                    ota_login_alerts.record_task_result(
+                        settings, item_platform, name, completed.return_code, completed.output_tail, task_started,
+                    )
                 if completed.return_code:
                     result["status"] = "failed"
-                    result["error_summary"] = first_error_line(completed.output_tail) or f"{script.name}: return_code={completed.return_code}"
+                    message = first_error_line(completed.output_tail)
+                    if item_platform in {"meituan", "ctrip"}:
+                        message = ota_login_alerts.public_error(message)
+                    result["error_summary"] = message or f"{script.name}: return_code={completed.return_code}"
                     break
                 if item_platform == "bypms" and script.name == "bypms_daily_report_data.py":
                     if backfill_bypms_hotel_name_from_summary(settings):

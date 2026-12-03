@@ -1,0 +1,24 @@
+{% set meituan = alerts.get('meituan') %}
+{% set promotion = alerts.get('meituan_promotion') %}
+{% set ctrip = alerts.get('ctrip') %}
+<aside class="ota-login-alerts" aria-label="OTA 登录提醒" aria-live="polite">
+  {% if alerts %}
+  <div class="ota-login-alert-card warning">
+    {% for platform, name, title, detected_at in [
+      ('meituan', '美团', '美团 OTA 登录已失效' if meituan else '美团推广通需要重新登录', meituan or promotion),
+      ('ctrip', '携程', '携程 OTA 登录已失效', ctrip)
+    ] if detected_at %}
+    <div class="ota-login-alert-row">
+      <div>
+        <strong>{{ title }}</strong>
+        {% if platform == 'meituan' and meituan and promotion %}
+        <div class="meta">推广通也需要重新登录</div>
+        {% endif %}
+        <time class="meta" datetime="{{ detected_at|replace(' ', 'T') }}">{{ detected_at }} 检测到</time>
+      </div>
+      <a class="button compact" href="{{ url_for('config_page', _anchor='config-' ~ platform) }}">去登录{{ name }}</a>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</aside>

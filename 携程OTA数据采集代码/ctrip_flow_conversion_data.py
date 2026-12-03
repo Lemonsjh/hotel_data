@@ -9,6 +9,7 @@ from typing import Any
 
 from playwright.sync_api import sync_playwright
 
+from ctrip_common import check_login_url
 from ctrip_config import DEFAULT_HOTEL_NAME
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -73,6 +74,7 @@ class FlowBrowserClient:
         self.playwright.stop()
 
     def post_json(self, url: str, payload: dict[str, Any]) -> Any:
+        check_login_url(self.page.url)
         result = self.page.evaluate(
             """async ({ url, payload }) => {
                 const response = await fetch(url, {
@@ -82,6 +84,7 @@ class FlowBrowserClient:
                 });
                 const contentType = response.headers.get('content-type') || '';
                 return {
+                    url: response.url,
                     status: response.status,
                     contentType,
                     body: contentType.includes('application/json') ? await response.json() : null,
@@ -89,6 +92,7 @@ class FlowBrowserClient:
             }""",
             {"url": url, "payload": payload},
         )
+        check_login_url(result.get("url"))
         if result["body"] is None:
             raise RuntimeError("Ctrip browser profile is not logged in or flow request was blocked")
         return result["body"]

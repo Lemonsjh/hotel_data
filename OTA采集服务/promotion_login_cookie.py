@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from urllib.parse import urlsplit
 
 import runner
+from ota_login_alerts import record_verified_login
 
 
 @contextmanager
@@ -33,11 +34,13 @@ def watch_promotion_cookie(context, cookie_header, on_saved):
             current = settings.setdefault('meituan', {})
             if any(current.get(key) != value for key, value in identity.items()):
                 return
-            if current.get('promotion_cookie') == cookie:
-                return
-            current['promotion_cookie'] = cookie
-            runner.save_json(runner.CONFIG_PATH, settings)
-        on_saved()
+            changed = current.get('promotion_cookie') != cookie
+            if changed:
+                current['promotion_cookie'] = cookie
+                runner.save_json(runner.CONFIG_PATH, settings)
+            record_verified_login(settings, 'meituan_promotion')
+        if changed:
+            on_saved()
 
     context.on('response', capture)
     try:

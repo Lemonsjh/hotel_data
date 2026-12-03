@@ -14,6 +14,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from ctrip_config import COOKIE, DEFAULT_HOTEL_NAME, EXTRA_HEADERS, PLATFORM_SCOPE, USER_AGENT
+from ctrip_common import check_login_url
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ota_mysql_writer import OUTPUT_DIR, sync_ctrip_business_metrics_hourly, sync_ctrip_metric_history
@@ -128,6 +129,7 @@ class CtripClient:
             )
         else:
             response = self.session.post(self._url(path_or_url), json=payload or {}, timeout=30)
+        check_login_url(response.url)
         response.raise_for_status()
         try:
             data = response.json()
