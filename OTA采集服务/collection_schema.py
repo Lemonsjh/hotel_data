@@ -93,6 +93,11 @@ def required_tables(task, specs):
                        'performance_report.py': ['jl02'], 'booking_report.py': ['jd01'],
                        'classification_report.py': ['jl11'], 'room_performance_report.py': ['jl01'],
                        'revenue_report.py': ['rs01'], 'guest_report.py': ['jd02']}[script.name]
+        elif platform == 'bdx':
+            reports = {'collector.py': ['forecast', 'room_status'], 'booking_report.py': ['jd01'],
+                       'room_performance_report.py': ['jl01'], 'classification_report.py': ['jl11'],
+                       'daily_report.py': ['jy01'], 'monthly_report.py': ['jy03'],
+                       'revenue_report.py': ['rs01'], 'guest_report.py': ['jd02']}[script.name]
         elif platform == 'rezen':
             reports = ['forecast', 'room_status']
         elif platform == 'meituan_rezen':
@@ -140,7 +145,10 @@ def ensure_task_tables(task, settings, specs):
         return  # 未配置目标数据库时，沿用采集器自身的配置校验。
     required = required_tables(task, specs)
     created = ensure_tables(config, required)
-    if task == 'pms_fetch' and any(platform == 'pms' for platform, _, _ in specs) and 'jd02_guest_stay_detail' in required:
+    if task == 'pms_fetch' and 'jd02_guest_stay_detail' in required and any(
+        platform == 'pms' or (platform, script.name) == ('bdx', 'guest_report.py')
+        for platform, script, _ in specs
+    ):
         connection = connect_mysql(config, autocommit=True, attempts=1)
         try:
             with connection.cursor() as cursor:

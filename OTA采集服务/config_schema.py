@@ -335,6 +335,15 @@ CONFIG_SECTIONS = [
             ("huiyun.client_path", "客户端路径", False, False),
         ],
     },
+    {
+        "key": "bdx",
+        "title": "PMS（北斗星）",
+        "fields": [
+            ("bdx.hotel_code", "酒店编号", False, False),
+            ("bdx.username", "账号", False, False),
+            ("bdx.password", "密码", True, False),
+        ],
+    },
 ]
 
 NUMBER_FIELDS = {
@@ -363,4 +372,4 @@ NUMBER_FIELDS = {
     "rezen.view_days",
 }
 
-SHORT_SECRET_FIELDS = {"mysql.password", "pms.password", "foxhis.password"}
+SHORT_SECRET_FIELDS = {"mysql.password", "pms.password", "foxhis.password", "bdx.password"}

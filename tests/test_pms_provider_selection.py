@@ -94,6 +94,27 @@ class PmsProviderSelectionTests(TestCase):
         self.assertFalse(loaded['tasks']['pms_fetch'])
         self.assertTrue(loaded['huiyun']['client_path'].endswith('MainShellApp.exe'))
 
+    def test_bdx_dispatches_reports_and_scopes_its_credentials(self):
+        import pms_providers
+
+        settings = {"hotel": {"hotel_id": "demo"}, "tasks": {"pms_fetch": True},
+                    "bdx": {"hotel_code": "0102", "username": "operator",
+                            "password": " sample password ", "hotel_name": "测试酒店"}}
+        self.assertTrue(pms_providers.apply_provider_selection(settings, "bdx"))
+        self.assertIn("pms_fetch", runner.enabled_tasks(settings))
+        scripts = ["collector.py", "booking_report.py", "room_performance_report.py",
+                   "classification_report.py", "daily_report.py", "monthly_report.py", "revenue_report.py",
+                   "guest_report.py"]
+        self.assertEqual(runner.task_specs("pms_fetch", settings), [("bdx", name, []) for name in scripts])
+        for name in scripts:
+            self.assertEqual(runner.script_path(settings, "bdx", name), ROOT / "bdx_pms" / name)
+        env = runner.build_env(settings, "bdx")
+        self.assertEqual(
+            [env[key] for key in ("HOTEL_ID", "BDX_PMS_HOTEL_CODE", "BDX_PMS_USERNAME",
+                                  "BDX_PMS_PASSWORD", "BDX_PMS_HOTEL_NAME")],
+            ["demo", "0102", "operator", " sample password ", "测试酒店"],
+        )
+
     def test_byh_default_and_old_local_paths_resolve_to_renamed_directory(self):
         expected = ROOT / "别样红PMS数据采集代码" / "PMS登录" / "fetch_main.py"
         for directory in (None, "正式数据抓取-PMS（别样红）/PMS登录",

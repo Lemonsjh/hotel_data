@@ -97,11 +97,39 @@ class CollectionSchemaTests(unittest.TestCase):
         self.assertEqual(schema.required_tables('pms_fetch', specs),
                          {'hotel_room_type_mapping', 'jd04_inhouse_extension'})
 
+    def test_bdx_guest_report_allows_null_order_id_in_old_tables(self):
+        specs = [('bdx', Path('guest_report.py'), [])]
+        with patch.object(schema, 'ensure_tables', return_value=[]):
+            for nullable in ('NO', 'YES'):
+                with self.subTest(nullable=nullable):
+                    self.cursor.reset_mock()
+                    self.cursor.fetchone.return_value = (nullable,)
+                    schema.ensure_task_tables('pms_fetch', {'mysql': self.config}, specs)
+                    statements = [call.args[0] for call in self.cursor.execute.call_args_list]
+                    self.assertIn("COLUMN_NAME='order_id'", statements[0])
+                    self.assertEqual(statements[1:], [
+                        'ALTER TABLE `jd02_guest_stay_detail` MODIFY `order_id` varchar(100) DEFAULT NULL'
+                    ] if nullable == 'NO' else [])
+
+    def test_bdx_without_guest_report_does_not_run_order_id_migration(self):
+        specs = [('bdx', Path('collector.py'), []), ('meituan_pms', Path('guest_report.py'), [])]
+        with patch.object(schema, 'ensure_tables', return_value=[]):
+            schema.ensure_task_tables('pms_fetch', {'mysql': self.config}, specs)
+        self.connect.assert_not_called()
+
     def test_pms_subtasks_follow_actual_provider_and_selected_reports(self):
         for platform, script, expected in (
             ('foxhis', 'foxhis_jd01_data.py', {'jd01_booking_detail'}),
             ('bypms', 'bypms_jd02_data.py', {'jd02_guest_stay_detail'}),
             ('bypms', 'bypms_daily_report_data.py', {'jl01_room_type_performance_daily', 'jy01_hotel_statistics_daily'}),
+            ('bdx', 'collector.py', {'pms_room_type_forecast', 'pms_room_type_hourly_status'}),
+            ('bdx', 'booking_report.py', {'jd01_booking_detail'}),
+            ('bdx', 'room_performance_report.py', {'jl01_room_type_performance_daily'}),
+            ('bdx', 'classification_report.py', {'jl11_room_type_classification'}),
+            ('bdx', 'daily_report.py', {'jy01_hotel_statistics_daily'}),
+            ('bdx', 'monthly_report.py', {'jy03_hotel_statistics_month'}),
+            ('bdx', 'revenue_report.py', {'rs01_room_revenue_daily'}),
+            ('bdx', 'guest_report.py', {'jd02_guest_stay_detail'}),
             ('meituan_pms', 'collector.py', {'pms_room_type_forecast', 'pms_room_type_hourly_status'}),
             ('meituan_pms', 'daily_report.py', {'jy01_hotel_statistics_daily'}),
             ('meituan_pms', 'monthly_report.py', {'jy03_hotel_statistics_month'}),

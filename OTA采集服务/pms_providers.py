@@ -30,6 +30,7 @@ HUIYUN_DEFAULTS = {
     "enabled": False, "hotel_name": "",
     "client_path": "C:/CshisNetProgram/Main/MainShellApp.exe",
 }
+BDX_DEFAULTS = {"enabled": False, "hotel_code": "", "username": "", "password": "", "hotel_name": ""}
 YOLO_DEFAULTS = {
     "enabled": False, "hotel_name": "", "username": "", "password": "",
     "code_dir": "yolo_pms", "cli_path": "",
@@ -191,6 +192,17 @@ PMS_PROVIDERS: dict[str, dict[str, Any]] = {
                     ("huiyun", "room_performance_report.py", []), ("huiyun", "classification_report.py", [])],
         "timeout_seconds": 300, "probe_action": "", "channel": "desktop",
     },
+    "bdx": {
+        "label": "北斗星 PMS", "short_label": "北斗星 PMS",
+        "platform": "bdx", "config_key": "bdx", "card_key": "bdx", "badge": "BDX PMS",
+        "default_code_dir": "bdx_pms", "cwd_from_script": False,
+        "entry_script": "", "entry_args": [], "timeout_seconds": 120,
+        "scripts": [("bdx", "collector.py", []), ("bdx", "booking_report.py", []),
+                    ("bdx", "room_performance_report.py", []), ("bdx", "classification_report.py", []),
+                    ("bdx", "daily_report.py", []), ("bdx", "monthly_report.py", []),
+                    ("bdx", "revenue_report.py", []), ("bdx", "guest_report.py", [])],
+        "probe_action": "", "channel": "http",
+    },
     "rezen": {
         "label": "Rezen One", "short_label": "Rezen",
         "platform": "rezen", "config_key": "rezen", "card_key": "rezen", "badge": "REZEN",
@@ -300,8 +312,6 @@ def task_is_available(name: str, platform: str, settings: dict[str, Any]) -> boo
         return (settings.get(platform) or {}).get("enabled", True)
     provider = active_pms_provider(settings)
     spec = PMS_PROVIDERS[provider]
-    if not spec.get("available", True):
-        return False
     # 与改造前一致：未显式配置 enabled 时，只有默认平台视为启用
     return (settings.get(spec["config_key"]) or {}).get("enabled", provider == DEFAULT_PROVIDER)
 
@@ -312,8 +322,6 @@ def task_unavailable_reason(name: str, platform: str, settings: dict[str, Any]) 
     if name == "pms_fetch":
         spec = PMS_PROVIDERS[active_pms_provider(settings)]
         label = spec["label"]
-        if not spec.get("available", True):
-            return f"{label}采集尚未接入"
     else:
         label = {"meituan": "美团", "ctrip": "携程"}.get(platform, platform)
     return f"{label}采集已禁用，请先在配置页启用"
@@ -324,8 +332,6 @@ def task_specs(name: str, settings: dict[str, Any]) -> list[tuple[str, str, list
     if name != "pms_fetch":
         return None
     spec = PMS_PROVIDERS[active_pms_provider(settings)]
-    if not spec.get("available", True):
-        raise ValueError(f"{spec['label']}采集尚未接入")
     if spec["scripts"]:
         scripts = spec["scripts"]
         if active_pms_provider(settings) == "foxhis":

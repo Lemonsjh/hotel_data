@@ -18,7 +18,9 @@ if str(YOLO_CODE) not in sys.path:
 import yolo_probe  # noqa: E402
 
 from flask import Flask, jsonify, redirect, request, url_for
+from requests import Session
 
+import bdx_login
 from config_schema import (
     CONFIG_SECTIONS,
     NUMBER_FIELDS,
@@ -145,7 +147,9 @@ def config_control(settings: dict[str, Any], key: str, label: str, secret: bool)
         if key == "rezen.session_token" and not current_text:
             secret_state = "<div class='secret-current pending'>留空，从已打开的 Rezen One 读取</div>"
         else:
-            text = "未配置" if not current_text else f"已配置 · {esc(mask(current))}"
+            text = "已配置" if current_text else "未配置"
+            if current_text and key != "bdx.password":
+                text += f" · {esc(mask(current))}"
             secret_state = f"<div class='secret-current'>{text}</div>"
         return (
             f"<div class='field secret-field{pair_class}'><label>{esc(label)}</label>"
@@ -153,7 +157,7 @@ def config_control(settings: dict[str, Any], key: str, label: str, secret: bool)
         )
 
     input_type = "number" if key in NUMBER_FIELDS else "text"
-    autocomplete = " autocomplete='username'" if key == "pms.username" else ""
+    autocomplete = " autocomplete='username'" if key in {"pms.username", "bdx.username"} else ""
     return (
         f"<div class='field{pair_class}'><label>{esc(label)}</label>"
         f"<input type='{input_type}' name='{esc(key)}' value='{esc(current)}'{autocomplete}></div>"
@@ -334,6 +338,15 @@ def config_section(settings: dict[str, Any], section: dict[str, Any]) -> str:
                    "formaction='/huiyun-login'>打开采集客户端</button></div>")
         login_html = ("<p class='muted'>请在新打开的客户端中完成登录，并保持窗口开启；"
                       "关闭后，请再次点击“打开采集客户端”重新登录。</p>")
+    elif section_key == "bdx":
+        actions = ("<div class='config-actions'><button type='submit' class='compact' "
+                   "formaction='/pms/bdx/login'>登录并保存</button></div>")
+        login_html = "<p class='muted'>北斗星登录地址使用 HTTP，连接未加密。</p>"
+        hotel_name = esc(get_path(settings, "bdx.hotel_name") or "")
+        regular.append(
+            "<div class='field'><label for='bdx-hotel-name'>酒店名称</label>"
+            f"<input id='bdx-hotel-name' type='text' value='{hotel_name}' readonly></div>"
+        )
     if section_key in {"meituan", "ctrip", "bypms", "meituan_pms"}:
         login = platform_login.read_status(section_key)
         state = str(login.get("status") or "never")
@@ -548,6 +561,36 @@ def save_config():
         return redirect(url_for("config_page", error=error))
     runner.save_json(runner.CONFIG_PATH, settings)
     return redirect(url_for("config_page"))
+
+
+@app.post("/pms/bdx/login")
+def login_bdx():
+    saved = runner.load_settings().get("bdx", {})
+    hotel_code = request.form.get("bdx.hotel_code", "").strip()
+    username = request.form.get("bdx.username", "").strip()
+    password = request.form.get("bdx.password", "")
+    if not password and (hotel_code, username) == (saved.get("hotel_code"), saved.get("username")):
+        password = saved.get("password", "")
+    if not (hotel_code and username and password):
+        return redirect(url_for("config_page", error="请填写北斗星的酒店编号、账号和密码。"))
+    try:
+        with Session() as session:
+            hotel_name = bdx_login.authenticate(session, hotel_code, username, password)
+    except ValueError as error:
+        return redirect(url_for("config_page", error=str(error)))
+    try:
+        with runner.config_transaction.transaction(runner.CONFIG_PATH):
+            settings = runner.load_settings()
+            pms_providers.apply_provider_selection(settings, "bdx")
+            settings["bdx"].update(hotel_code=hotel_code, username=username, password=password)
+            if hotel_name:
+                settings["bdx"]["hotel_name"] = hotel_name
+            runner.save_json(runner.CONFIG_PATH, settings)
+    except OSError:
+        return redirect(url_for("config_page", error="北斗星已接受登录，但本地配置保存失败。"))
+    if not hotel_name:
+        return redirect(url_for("config_page", error="北斗星已接受登录并保存账号，但未识别到酒店名称，保留原酒店名称。"))
+    return redirect(url_for("config_page", notice="北斗星已接受登录，账号配置已保存。"))
 
 
 @app.post("/config/reset")

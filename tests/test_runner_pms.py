@@ -127,17 +127,34 @@ class PMSRunnerTests(unittest.TestCase):
         from datetime import datetime
         import pms_subtasks
 
-        self.specs[:] = [("meituan_pms", "revenue_report.py", [])]
         (self.root / "revenue_report.py").touch()
-        self.execute.side_effect = [ProcessResult(1, "Error: failed"), ProcessResult(0, "OK")]
-        with patch.object(pms_subtasks, "datetime") as clock:
-            clock.now.return_value = datetime(2026, 11, 28, 4, 59)
-            self.assertEqual(self.run_task()["subtasks"][0]["status"], "skipped")
-            self.execute.assert_not_called()
-            clock.now.return_value = datetime(2026, 11, 28, 5)
-            self.assertEqual(self.run_task()["status"], "failed")
-            self.assertEqual(self.run_task()["subtasks"][0]["status"], "success")
-            self.assertEqual(self.run_task()["subtasks"][0]["status"], "skipped")
+        self.stack.enter_context(patch.object(runner, "build_env", side_effect=lambda *_: {
+            "BDX_RS01_INITIALIZED": "inherited",
+        }))
+        for platform, timeout in (("meituan_pms", 120), ("bdx", 420)):
+            with self.subTest(platform=platform), patch.object(pms_subtasks, "datetime") as clock:
+                self.specs[:] = [(platform, "revenue_report.py", [])]
+                self.execute.reset_mock()
+                results = [ProcessResult(1, "Error: failed"), ProcessResult(0, "OK")]
+                expected_statuses = ["failed", "success", "skipped"]
+                if platform == "bdx":
+                    results.insert(0, ProcessResult(0, "SKIP [rs01] before night audit"))
+                    expected_statuses.insert(0, "skipped")
+                self.execute.side_effect = results
+                clock.now.return_value = datetime(2026, 11, 28, 4, 59)
+                self.assertEqual(self.run_task()["subtasks"][0]["status"], "skipped")
+                self.execute.assert_not_called()
+                clock.now.return_value = datetime(2026, 11, 28, 5)
+                for expected in expected_statuses:
+                    self.assertEqual(self.run_task()["subtasks"][0]["status"], expected)
+                self.assertEqual([call.kwargs["timeout"] for call in self.execute.call_args_list], [timeout] * len(results))
+                if platform == "bdx":
+                    self.assertTrue(all("BDX_RS01_INITIALIZED" not in call.kwargs["env"]
+                                        for call in self.execute.call_args_list))
+                    clock.now.return_value = datetime(2026, 11, 29, 5)
+                    self.execute.side_effect = [ProcessResult(0, "OK")]
+                    self.assertEqual(self.run_task()["subtasks"][0]["status"], "success")
+                    self.assertEqual(self.execute.call_args.kwargs["env"]["BDX_RS01_INITIALIZED"], "1")
 
     def test_meituan_refreshes_live_reports_and_scopes_daily_marks_by_org(self):
         from datetime import datetime
@@ -164,18 +181,55 @@ class PMSRunnerTests(unittest.TestCase):
             env["MEITUAN_PMS_ORG_ID"] = "2"
             self.assertTrue(all(item["status"] == "success" for item in self.run_task()["subtasks"]))
 
-    def test_yolo_and_foxhis_night_audit_skip_does_not_mark_month_report(self):
-        for platform in ("yolo", "foxhis"):
-            with self.subTest(platform=platform):
+    def test_night_audit_skip_does_not_mark_daily_checkpoint(self):
+        for platform, name, report in (("yolo", "yolo_jy03_data.py", "jy03"),
+                                       ("foxhis", "foxhis_jy03_data.py", "jy03"),
+                                       ("bdx", "monthly_report.py", "jy03"),
+                                       ("bdx", "guest_report.py", "jd02")):
+            with self.subTest(platform=platform, report=report):
                 self.settings["pms"]["provider"] = platform
                 self.settings[platform] = {"enabled": True}
-                name = f"{platform}_jy03_data.py"
                 (self.root / name).touch()
                 self.specs[:] = [(platform, name, [])]
-                self.execute.side_effect = [ProcessResult(0, "SKIP [jy03] before night audit"),
-                                            ProcessResult(0, "OK [jy03]")]
+                self.execute.side_effect = [ProcessResult(0, f"SKIP [{report}] before night audit"),
+                                            ProcessResult(0, f"OK [{report}]")]
                 for expected in ("skipped", "success", "skipped"):
                     self.assertEqual(self.run_task()["subtasks"][0]["status"], expected)
+
+    def test_bdx_jl01_retries_until_success_and_scopes_checkpoint_by_pms_hotel(self):
+        from datetime import datetime
+        import pms_subtasks
+
+        self.settings["pms"]["provider"] = "bdx"
+        self.settings["bdx"] = {"enabled": True}
+        self.settings["foxhis"]["enabled"] = False
+        name = "room_performance_report.py"
+        (self.root / name).touch()
+        self.specs[:] = [("bdx", name, [])]
+        self.execute.side_effect = [ProcessResult(0, "SKIP [jl01] before night audit"),
+                                    ProcessResult(1, "Error: request failed"),
+                                    ProcessResult(0, "OK [jl01]"), ProcessResult(0, "OK [jl01]")]
+        env = {"HOTEL_ID": "hotel_a", "MYSQL_DATABASE": "hotel_a", "BDX_PMS_HOTEL_CODE": "0101"}
+        with patch.object(runner, "build_env", return_value=env), patch.object(pms_subtasks, "datetime") as clock:
+            clock.now.return_value = datetime(2026, 12, 2, 12)
+            for expected in ("skipped", "failed", "success", "skipped"):
+                self.assertEqual(self.run_task()["subtasks"][0]["status"], expected)
+            env["BDX_PMS_HOTEL_CODE"] = "0102"
+            self.assertEqual(self.run_task()["subtasks"][0]["status"], "success")
+            self.assertEqual(self.execute.call_count, 4)
+
+    def test_bdx_jy01_has_its_own_timeout_and_checkpoints_only_success(self):
+        self.settings["pms"]["provider"] = "bdx"
+        self.settings["bdx"] = {"enabled": True}
+        self.settings["foxhis"]["enabled"] = False
+        self.specs[:] = [("bdx", "collector.py", []), ("bdx", "daily_report.py", [])]
+        for _, name, _ in self.specs:
+            (self.root / name).touch()
+        self.execute.side_effect = [ProcessResult(0, "OK"), ProcessResult(0, "SKIP [jy01] before night audit"),
+                                    ProcessResult(0, "OK"), ProcessResult(0, "OK [jy01]"), ProcessResult(0, "OK")]
+        for expected in ("skipped", "success", "skipped"):
+            self.assertEqual(self.run_task()["subtasks"][1]["status"], expected)
+        self.assertEqual([call.kwargs["timeout"] for call in self.execute.call_args_list], [120, 360, 120, 360, 120])
 
     def test_dual_monthly_retries_failed_merge_then_skips_after_success(self):
         self.settings["pms"]["provider"] = "meituan_rezen"

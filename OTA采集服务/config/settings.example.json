@@ -125,6 +125,13 @@
     "hotel_name": "",
     "client_path": "C:/CshisNetProgram/Main/MainShellApp.exe"
   },
+  "bdx": {
+    "enabled": false,
+    "hotel_code": "",
+    "username": "",
+    "password": "",
+    "hotel_name": ""
+  },
   "mysql": {
     "host": "127.0.0.1",
     "port": 3306,

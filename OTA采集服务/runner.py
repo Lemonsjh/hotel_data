@@ -151,6 +151,7 @@ def load_settings() -> dict[str, Any]:
             changed = True
     for key, defaults in (("foxhis", pms_providers.FOXHIS_DEFAULTS),
                           ("huiyun", pms_providers.HUIYUN_DEFAULTS),
+                          ("bdx", pms_providers.BDX_DEFAULTS),
                           ("yolo", pms_providers.YOLO_DEFAULTS),
                           ("rezen", pms_providers.REZEN_DEFAULTS),
                           ("meituan_rezen", pms_providers.DUAL_DEFAULTS)):
@@ -486,6 +487,11 @@ def build_env(settings: dict[str, Any], platform: str | None = None) -> dict[str
         env["MEITUAN_PMS_ORG_ID"] = str(config.get("org_id") or "").strip()
         env["MEITUAN_PMS_COOKIE"] = str(config.get("cookie") or "").strip()
         env["MEITUAN_PMS_TAKEOVER_DATE"] = str(config.get("takeover_date") or "").strip()
+    if platform == "bdx":
+        config = settings.get("bdx") or {}
+        for key in ("hotel_code", "username", "hotel_name"):
+            env[f"BDX_PMS_{key.upper()}"] = str(config.get(key) or "").strip()
+        env["BDX_PMS_PASSWORD"] = str(config.get("password") or "")
     if platform in {"rezen", "meituan_rezen"}:
         config = settings.get("rezen") or {}
         env["HOTEL_ID"] = internal_hotel_id(settings)
@@ -725,8 +731,8 @@ def first_error_line(output: str) -> str:
 
 
 def enrich_room_type_ids(name: str, settings: dict[str, Any], log_path: Path) -> None:
-    if name == "pms_fetch" and active_pms_provider(settings) in {"meituan_pms", "huiyun", "rezen", "meituan_rezen"}:
-        return  # 美团与慧云在各自写入器中精确映射，不触碰其他报表。
+    if name == "pms_fetch" and active_pms_provider(settings) in {"meituan_pms", "huiyun", "rezen", "meituan_rezen", "bdx"}:
+        return  # 这些平台在各自写入器中精确映射。
     try:
         product_message = ""
         if name == "ctrip_goods_price":
@@ -856,6 +862,9 @@ def config_warnings(settings: dict[str, Any]) -> list[str]:
         for key in ("cookie", "hotel_name", "org_id"):
             if not (settings.get("meituan_pms") or {}).get(key):
                 warnings.append(f"Meituan PMS {key} is empty; collection cannot run.")
+    bdx = settings.get("bdx") or {}
+    if bdx.get("enabled") and not all(bdx.get(key) for key in ("hotel_code", "username", "password")):
+        warnings.append("北斗星 PMS 缺少酒店编号、账号或密码，请先在配置页登录并保存。")
     if (settings.get("rezen") or {}).get("enabled", False) and not (settings.get("rezen") or {}).get("hotel_name"):
         warnings.append("Rezen hotel_name is empty; collection cannot run.")
     if (settings.get("meituan") or {}).get("enabled", True) and not (settings.get("meituan") or {}).get("me_cookie"):

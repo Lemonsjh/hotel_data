@@ -28,6 +28,13 @@ class RoomMappingAliasTests(unittest.TestCase):
     def setUpClass(cls):
         cls.store = load_store_module()
 
+    def test_bdx_room_mapping_uses_its_own_source_and_hotel_name(self):
+        settings = {"pms": {"provider": "bdx", "hotel_name": "旧 PMS 酒店"},
+                    "bdx": {"hotel_name": "测试北斗星酒店"}}
+        self.assertEqual(self.store.pms_alias_platforms(settings), ("pms_bdx",))
+        self.assertEqual(self.store.forecast_source_label(settings), "PMS（北斗星）")
+        self.assertEqual(self.store.defaults(settings)["pms_hotel_name"], "测试北斗星酒店")
+
     def test_multiple_pms_aliases_are_preserved_and_deduplicated(self):
         data = {
             self.store.PMS_ALIASES_FIELD: ["豪华大床房A", "豪华大床房B", "豪华大床房A", ""],

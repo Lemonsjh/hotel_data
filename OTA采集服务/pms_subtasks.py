@@ -1,6 +1,6 @@
 """PMS 串行子采集：隔离单张报表故障，保留中断和整体失败语义。"""
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 
 from process_runner import ProcessCancelledError
@@ -16,6 +16,8 @@ DAILY_SCRIPTS = {
     },
     "meituan_pms": MEITUAN_DAILY_SCRIPTS,
     "meituan_rezen": MEITUAN_DAILY_SCRIPTS,
+    "bdx": {"room_performance_report.py", "classification_report.py", "daily_report.py", "monthly_report.py",
+            "revenue_report.py", "guest_report.py"},
     "yolo": {
         "yolo_daily_report_data.py", "yolo_jl11_data.py", "yolo_rs01_data.py",
         "yolo_jy03_data.py", "yolo_jd02_data.py",
@@ -24,12 +26,16 @@ DAILY_SCRIPTS = {
 }
 SHANGHAI = timezone(timedelta(hours=8))
 RS01_START_HOUR = 5
+BDX_RS01_SCRIPT = ("bdx", "revenue_report.py")
 RS01_SCRIPTS = {
     ("bypms", "bypms_rs01_data.py"),
     ("huiyun", "revenue_report.py"),
     ("meituan_pms", "revenue_report.py"),
     ("meituan_rezen", "revenue_report.py"),
+    BDX_RS01_SCRIPT,
 }
+# 北斗星首次逐日回补 30 天，每天需要查询多份报表。
+MIN_REPORT_TIMEOUTS = {("bdx", "daily_report.py"): 360, BDX_RS01_SCRIPT: 420}
 
 
 def daily_state(api, platform, env):
@@ -40,6 +46,8 @@ def daily_state(api, platform, env):
         keys += ("REZEN_BASE_URL", "REZEN_HOTEL_NAME")
     if platform == "yolo":
         keys += ("YOLO_SERVER", "YOLO_DATABASE")
+    if platform == "bdx":
+        keys += ("BDX_PMS_HOTEL_CODE",)
     if platform == "pms":
         keys += ("PMS_USERNAME", "PMS_LOGIN_BASE_URL")
     if platform == "foxhis":
@@ -80,27 +88,38 @@ def run_pms_subtasks(specs, settings, status, result, python, base_dir, log_path
                 env["PMS_DAILY_CHECKPOINT"] = "1"
             if script.name in DAILY_SCRIPTS.get(platform, ()):
                 daily_path = daily_state(api, platform, env)
-                day = datetime.now(SHANGHAI).date().isoformat()
+                today = datetime.now(SHANGHAI).date()
+                day = today.isoformat()
                 daily = api.load_json(daily_path, {})
-                if daily.get(script.name) == day:
+                last_success = daily.get(script.name)
+                if last_success == day:
                     child["status"] = "skipped"
                     with log_path.open("a", encoding="utf-8") as log:
                         log.write("今日已成功采集，本轮跳过。\n")
                     api.save_json(api.STATUS_PATH, status)
                     continue
+                if (platform, script.name) == BDX_RS01_SCRIPT:
+                    env.pop("BDX_RS01_INITIALIZED", None)
+                    try:
+                        initialized = date.fromisoformat(last_success) < today
+                    except (TypeError, ValueError):
+                        initialized = False
+                    if initialized:
+                        env["BDX_RS01_INITIALIZED"] = "1"
             else:
                 daily_path = None
+            timeout = max(api.task_timeout(settings, platform), MIN_REPORT_TIMEOUTS.get((platform, script.name), 0))
             completed = api.run_streamed(
                 [python, str(script), *args],
                 cwd=str(script.parent if platform == "pms" else base_dir),
-                env=env, timeout=api.task_timeout(settings, platform),
+                env=env, timeout=timeout,
                 log_path=log_path, append=True,
                 transform=lambda line: api.sanitize(line, settings), should_cancel=api.run_stop_requested,
             )
             child["return_code"] = completed.return_code
             if completed.return_code:
                 raise RuntimeError(api.first_error_line(completed.output_tail) or f"return_code={completed.return_code}")
-            if platform in {"yolo", "foxhis"} and any(
+            if platform in {"yolo", "foxhis", "bdx"} and any(
                 line.startswith("SKIP [") for line in completed.output_tail.splitlines()
             ):
                 child["status"] = "skipped"
