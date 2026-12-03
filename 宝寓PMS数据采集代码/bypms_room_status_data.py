@@ -16,8 +16,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from OTA采集服务.pms_history_retention import cleanup_rows
 
 STATE_URL = os.environ.get("BYPMS_STATE_URL", "https://www.bypms.cn/console/state/get")
-ROOM_MASTER_URL = os.environ.get("BYPMS_ROOM_MASTER_URL", "").strip()
-STATE_PAGE_URL = ROOM_MASTER_URL or "https://www.bypms.cn/console/state/?tbl=day"
+ROOM_MASTER_URL = os.environ.get("BYPMS_ROOM_MASTER_URL", "").strip() or (
+    "https://pms-api.bypms.cn/room/api/v1/room/all"
+)
 COOKIE = os.environ.get("BYPMS_COOKIE", "").strip()
 HOTEL_ID = os.environ.get("HOTEL_ID", "").strip()
 HOTEL_NAME = os.environ.get("BYPMS_HOTEL_NAME", "").strip()
@@ -73,25 +74,29 @@ def fetch_payload(business_date: date, session: requests.Session | None = None) 
 
 def fetch_room_master(session: requests.Session) -> dict[str, Any] | None:
     response = session.get(
-        STATE_PAGE_URL,
+        ROOM_MASTER_URL,
         headers={
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept": "application/json, text/html, */*",
             "Cookie": COOKIE,
+            "Referer": "https://p.bypms.cn/console/index.html",
             "User-Agent": "Mozilla/5.0",
         },
         timeout=TIMEOUT_SECONDS,
     )
     response.raise_for_status()
     try:
-        return room_master_from_value(response.json())
+        payload = response.json()
     except ValueError:
         return extract_room_master(response.text)
+    if isinstance(payload, dict) and payload.get("state", 0) != 0:
+        return None
+    return room_master_from_value(payload)
 
 
 def room_master_from_value(value: Any) -> dict[str, Any] | None:
     if not isinstance(value, dict):
         return None
-    if isinstance(value.get("vos"), list):
+    if isinstance(value.get("vos"), list) and isinstance(value.get("typeVos"), list):
         return value
     for key in ("data", "result", "content"):
         result = room_master_from_value(value.get(key))

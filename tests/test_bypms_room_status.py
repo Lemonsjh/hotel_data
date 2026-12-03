@@ -8,7 +8,7 @@ import sys
 import unittest
 from datetime import date, datetime
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -125,6 +125,29 @@ class ByPmsRoomStatusContractTests(unittest.TestCase):
         target = load_target()
         result = target.room_master_from_value({"data": {"typeVos": [], "vos": [{"id": 1, "type": 2}]}})
         self.assertEqual(result["vos"][0]["id"], 1)
+
+    def test_fetches_room_master_from_current_room_api(self):
+        master = {"typeVos": [{"id": 2, "name": "大床房"}], "vos": [{"id": 1, "type": 2}]}
+        with patch.dict(os.environ, {"BYPMS_ROOM_MASTER_URL": ""}):
+            target = load_target()
+        session = MagicMock()
+        session.get.return_value.json.return_value = {"state": 0, "data": master}
+
+        self.assertEqual(target.fetch_room_master(session), master)
+        self.assertEqual(session.get.call_args.args, ("https://pms-api.bypms.cn/room/api/v1/room/all",))
+        session.get.return_value.json.return_value = {"state": 1, "data": master}
+        self.assertIsNone(target.fetch_room_master(session))
+
+    def test_fetch_room_master_keeps_html_override(self):
+        url = "https://www.bypms.cn/console/state/?tbl=day"
+        with patch.dict(os.environ, {"BYPMS_ROOM_MASTER_URL": url}):
+            target = load_target()
+        session = MagicMock()
+        session.get.return_value.json.side_effect = ValueError
+        session.get.return_value.text = 'var _ROOMS = {"typeVos":[],"vos":[]};'
+
+        self.assertEqual(target.fetch_room_master(session), {"typeVos": [], "vos": []})
+        self.assertEqual(session.get.call_args.args, (url,))
 
     def test_standard_hourly_fields_keep_by_pms_identity_and_counts(self):
         target = load_target()
