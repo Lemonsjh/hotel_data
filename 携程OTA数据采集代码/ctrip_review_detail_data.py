@@ -30,12 +30,12 @@ API_URL = os.environ.get(
 HOTEL_NAME = os.environ.get("CTRIP_HOTEL_NAME", DEFAULT_HOTEL_NAME).strip()
 HOTEL_ID = os.environ.get("CTRIP_HOTEL_ID", "").strip()
 INTERNAL_HOTEL_ID = os.environ.get("HOTEL_ID", "").strip()
-CHANNELS = {
+COLLECTION_CHANNELS = {
     "ctrip": ("1", "\u643a\u7a0b"),
     "zhixing": ("7", "\u667a\u884c"),
     "qunar": ("9", "\u53bb\u54ea\u513f"),
-    "tongcheng": ("8", "\u540c\u7a0b\u65c5\u884c"),
 }
+CHANNELS = {**COLLECTION_CHANNELS, "tongcheng": ("8", "\u540c\u7a0b\u65c5\u884c")}
 
 HEADERS = [
     "snapshot_time", "channel_source", "hotel_name", "poi_id", "review_id",
@@ -316,7 +316,7 @@ def collect_online(page_size: int, max_pages: int, full_history: bool) -> list[t
     client = CtripReviewDetailClient(COOKIE)
     captured_at = datetime.now()
     rows_by_key: dict[tuple[str, str], list[Any]] = {}
-    for platform_scope, (channel_source, channel_name) in CHANNELS.items():
+    for platform_scope, (channel_source, channel_name) in COLLECTION_CHANNELS.items():
         previous_ids: set[str] = set()
         page = 1
         while full_history or page <= max_pages:

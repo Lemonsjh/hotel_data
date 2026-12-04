@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, Mock, call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "携程OTA数据采集代码"))
 import ctrip_pending_reviews as pending
+import ctrip_review_detail_data as detail
 import ctrip_review_reply_task as reply
 from ctrip_review_detail_data import CtripReviewDetailError, build_payload
 
@@ -17,6 +18,15 @@ def page(source, ids, *, total=None, pages=1, index=1, hotel=123):
         "pageCount": pages, "currentPageIndex": index,
         "commentlist": [{"commentId": value, "sourceId": source, "enableReply": True} for value in ids],
     }
+
+
+class ReviewDetailChannelsTests(unittest.TestCase):
+    def test_detail_collection_queries_three_active_channels(self):
+        client = Mock()
+        client.fetch_page.return_value = page(1, [], pages=0)
+        with patch.object(detail, "CtripReviewDetailClient", return_value=client):
+            self.assertEqual(detail.collect_online(10, 10, False), [])
+        self.assertEqual(client.fetch_page.call_args_list, [call(1, 10, source) for source in ("1", "7", "9")])
 
 
 class PendingReviewsTests(unittest.TestCase):
@@ -51,7 +61,7 @@ class PendingReviewsTests(unittest.TestCase):
 
     def test_failed_channel_keeps_snapshot_while_empty_channels_are_replaced(self):
         client = Mock()
-        client.fetch_page.side_effect = [page(1, [], pages=0), page(9, [11]), page(9, [], pages=0), page(8, [], pages=0)]
+        client.fetch_page.side_effect = [page(1, [], pages=0), page(9, [11]), page(9, [], pages=0)]
         db = MagicMock()
         db.__enter__.return_value = db
         cursor = db.cursor.return_value.__enter__.return_value
@@ -59,8 +69,10 @@ class PendingReviewsTests(unittest.TestCase):
         with patch.object(pending, "connect_mysql", return_value=db):
             self.assertEqual(pending.sync_pending_reviews(client, "hotel"), 1)
         deletes = [args[1] for args, _ in cursor.execute.call_args_list if args[0].startswith("DELETE")]
-        self.assertEqual(deletes, [("hotel", "ctrip"), ("hotel", "qunar"), ("hotel", "tongcheng")])
-        self.assertEqual(db.commit.call_count, 3)
+        self.assertEqual(deletes, [("hotel", "ctrip"), ("hotel", "qunar")])
+        self.assertEqual(db.commit.call_count, 2)
+        self.assertEqual(client.fetch_page.call_args_list,
+                         [call(1, 10, source, pending=True) for source in ("1", "7", "9")])
         cursor.executemany.assert_not_called()
 
     def test_replace_filters_confirmed_replies_and_rolls_back_failed_insert(self):

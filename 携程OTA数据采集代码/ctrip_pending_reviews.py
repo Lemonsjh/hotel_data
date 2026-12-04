@@ -5,7 +5,7 @@ import time
 from datetime import datetime
 
 from ctrip_review_detail_data import (
-    CHANNELS, COOKIE, HEADERS, HOTEL_ID, INTERNAL_HOTEL_ID,
+    COLLECTION_CHANNELS, COOKIE, HEADERS, HOTEL_ID, INTERNAL_HOTEL_ID,
     CtripReviewDetailClient, CtripReviewDetailError, normalize_rows,
 )
 from ota_mysql_writer import connect_mysql
@@ -57,7 +57,7 @@ def pending_pages(client, source, expected_hotel=""):
 
 
 def collect_channel(client, channel, expected_hotel):
-    source, label = CHANNELS[channel]
+    source, label = COLLECTION_CHANNELS[channel]
     reviews = []
     for hotel, rows in pending_pages(client, source, expected_hotel):
         reviews.extend(rows)
@@ -79,13 +79,13 @@ def collect_channel(client, channel, expected_hotel):
 
 def replace_snapshot(db, cursor, hotel_id, channel, poi_id, pending):
     return replace_channel_snapshot(db, cursor, PENDING_TABLE, "ctrip", hotel_id, channel,
-                                    CHANNELS[channel][1], poi_id, pending)
+                                    COLLECTION_CHANNELS[channel][1], poi_id, pending)
 
 
 def sync_pending_reviews(client, hotel_id, expected_hotel=""):
     failed = False
     with connect_mysql(autocommit=True) as db, db.cursor() as cursor:
-        for channel in CHANNELS:
+        for channel in COLLECTION_CHANNELS:
             try:
                 with channel_lock(cursor, hotel_id, channel) as locked:
                     if not locked:

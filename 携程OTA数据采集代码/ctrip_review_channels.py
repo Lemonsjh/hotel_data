@@ -20,7 +20,6 @@ COUNT_URL = os.environ.get(
 CHANNELS = (
     ("携程", "trip", "ctripCount"),
     ("去哪儿", "qunar", "qunarCount"),
-    ("同程旅行", "elong", "elongCount"),
     ("智行", "zx", "zxCount"),
 )
 
