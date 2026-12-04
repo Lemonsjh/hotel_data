@@ -422,6 +422,26 @@ CREATE TABLE IF NOT EXISTS `ctrip_ota_psi_score` (
   KEY `idx_ctrip_psi_score_date` (`business_date`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Table: ctrip_ota_business_radar
+CREATE TABLE IF NOT EXISTS `ctrip_ota_business_radar` (
+  `hotel_id` varchar(64) NOT NULL,
+  `hotel_name` varchar(255) NOT NULL,
+  `platform_scope` varchar(20) NOT NULL,
+  `business_date` date NOT NULL,
+  `snapshot_time` datetime NOT NULL,
+  `information_score` decimal(8,2) NOT NULL COMMENT '信息分',
+  `attractiveness_score` decimal(8,2) NOT NULL COMMENT '友好度',
+  `quality_score` decimal(8,2) NOT NULL COMMENT '品质度',
+  `operation_score` decimal(8,2) NOT NULL COMMENT '欢迎度',
+  `service_fee_score` decimal(8,2) NOT NULL COMMENT '服务费',
+  `city_grade` varchar(16) DEFAULT NULL COMMENT '同城市等级',
+  `city_star_grade` varchar(16) DEFAULT NULL COMMENT '同城市星级等级',
+  `business_zone_grade` varchar(16) DEFAULT NULL COMMENT '同商圈等级',
+  `competitor_grade` varchar(16) DEFAULT NULL COMMENT '同类酒店等级',
+  PRIMARY KEY (`hotel_id`,`platform_scope`,`business_date`),
+  KEY `idx_ctrip_business_radar_date` (`business_date`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Table: ctrip_ota_review_detail
 CREATE TABLE IF NOT EXISTS `ctrip_ota_review_detail` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,

@@ -50,7 +50,7 @@ TASK_LABELS = {
     "ctrip_promotion_status": "携程活动开通状态",
     "ctrip_video_upload_status": "携程视频上传情况",
     "ctrip_user_profile": "携程用户画像",
-    "ctrip_psi_score": "携程PSI评分",
+    "ctrip_psi_score": "携程综合经营表现",
     "ctrip_promotion_performance": "携程近30天推广效果",
     "ctrip_promotion_balance": "携程金字塔余额",
     "ctrip_review": "携程评价",

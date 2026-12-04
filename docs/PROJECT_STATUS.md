@@ -1,5 +1,7 @@
 # 项目当前进度（PROJECT_STATUS）
 
+携程综合经营表现沿用原 `ctrip_psi_score` 任务开关，通过经营雷达图 `getRadarInfo` 采集当天五项得分及同城市、同城市星级、同商圈和同类酒店等级。`ctrip_ota_business_radar` 按酒店和日期更新，保留含当天的最近 30 天。未提供的等级留空，五项得分不完整时保留原记录。原 PSI 历史数据保留。
+
 ## 2026-12-04：修复美团推广 Cookie 域冲突导致的 OAuth 重定向死循环
 
 美团推广通 OAuth 回调 `oauth-settoken` 签发的新 `adpbsid` 作用域为 `.ebmidas.dianping.com`。此前 `meituan_promotion_performance_data.py` 中的 `promotion_browser()` 通过 `url="https://ebmidas.dianping.com/"` 注入配置中的 `MEITUAN_PROMOTION_COOKIE`，会写入 host-only 域 `ebmidas.dianping.com`；当旧 `adpbsid` 过期时，OAuth 续期无法覆盖该 host-only 值，浏览器同时携带新旧两个 `adpbsid` 导致 `pcCpcEntry` 与 `epassport.meituan.com/portal/oauth-login` 反复 302 触发 `ERR_TOO_MANY_REDIRECTS`。现改为仅在配置了 `MEITUAN_PROMOTION_COOKIE` 时，按 Cookie 名称精确清除 `ebmidas.dianping.com` 下的同名 host-only 残留，并将推广 Cookie 统一注入到 `domain=".ebmidas.dianping.com"`、`path="/"`，与 OAuth 回调作用域一致；未配置推广 Cookie 时保留持久化 Profile 中的全部推广域 Cookie。25 项相关单元测试通过；实测 `meituan_promotion_balance`（`ota_promotion_balance rows=1`）及 `meituan_promotion_performance --force`（`plans=2 launches=2`）均成功采集入库，并正常生成下一次 22–26 小时冷却。
@@ -1414,7 +1416,7 @@ MySQL 统一存储
 - 促销开通状态 `ctrip_promotion_status`
 - 视频上传情况 `ctrip_video_upload_status`：详情页、房型、列表页视频快照
 - 用户画像 `ctrip_user_profile`
-- PSI 分数 `ctrip_psi_score`
+- 综合经营表现 `ctrip_psi_score`
 - 推广效果 `ctrip_promotion_performance`
 - 评价 `ctrip_review`
 - 评价明细 `ctrip_review_detail`
