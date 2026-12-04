@@ -110,11 +110,30 @@ class ManualMeituanSessionTests(unittest.TestCase):
         self.assertLess(
             [call[0] for call in context.mock_calls].index('add_init_script'),
             [call[0] for call in context.mock_calls].index('add_cookies'))
+        context.clear_cookies.assert_called_once_with(domain="ebmidas.dianping.com", name="ad")
+        self.assertLess(
+            [call[0] for call in context.mock_calls].index('clear_cookies'),
+            [call[0] for call in context.mock_calls].index('add_cookies'))
         cookies = context.add_cookies.call_args.args[0]
-        ad = next(c for c in cookies if c["url"] == "https://ebmidas.dianping.com/")
-        self.assertEqual((ad["name"], ad["value"], ad["sameSite"], ad["secure"]), ("ad", "current", "None", True))
+        ad = next(c for c in cookies if c.get("domain") == ".ebmidas.dianping.com")
+        self.assertNotIn("url", ad)
+        self.assertEqual(
+            (ad["name"], ad["value"], ad["domain"], ad["path"], ad["sameSite"], ad["secure"]),
+            ("ad", "current", ".ebmidas.dianping.com", "/", "None", True),
+        )
         request.assert_called_once()
         context.close.assert_called_once_with()
+
+    def test_empty_promotion_cookie_does_not_clear_profile_cookies(self):
+        with patch.object(promotion, "sync_playwright") as factory, \
+             patch.object(promotion, "browser_profile_lock", return_value=nullcontext()), \
+             patch.multiple(promotion, MEITUAN_ME_COOKIE="me=current", MEITUAN_EB_COOKIE="eb=current", MEITUAN_PROMOTION_COOKIE=""), \
+             patch.object(promotion, "request_page", return_value={"total": 0, "pageSize": 20, "planList": [], "pageNum": 1}):
+            self.assertEqual(promotion.fetch_plans(date(2026, 9, 21), date(2026, 10, 20)), [])
+        context = factory.return_value.__enter__.return_value.chromium.launch_persistent_context.return_value
+        context.clear_cookies.assert_not_called()
+        cookies = context.add_cookies.call_args.args[0]
+        self.assertEqual({c.get("url") for c in cookies}, {"https://me.meituan.com/", "https://eb.meituan.com/"})
 
 
 if __name__ == "__main__":

@@ -1,5 +1,9 @@
 # 项目当前进度（PROJECT_STATUS）
 
+## 2026-12-04：修复美团推广 Cookie 域冲突导致的 OAuth 重定向死循环
+
+美团推广通 OAuth 回调 `oauth-settoken` 签发的新 `adpbsid` 作用域为 `.ebmidas.dianping.com`。此前 `meituan_promotion_performance_data.py` 中的 `promotion_browser()` 通过 `url="https://ebmidas.dianping.com/"` 注入配置中的 `MEITUAN_PROMOTION_COOKIE`，会写入 host-only 域 `ebmidas.dianping.com`；当旧 `adpbsid` 过期时，OAuth 续期无法覆盖该 host-only 值，浏览器同时携带新旧两个 `adpbsid` 导致 `pcCpcEntry` 与 `epassport.meituan.com/portal/oauth-login` 反复 302 触发 `ERR_TOO_MANY_REDIRECTS`。现改为仅在配置了 `MEITUAN_PROMOTION_COOKIE` 时，按 Cookie 名称精确清除 `ebmidas.dianping.com` 下的同名 host-only 残留，并将推广 Cookie 统一注入到 `domain=".ebmidas.dianping.com"`、`path="/"`，与 OAuth 回调作用域一致；未配置推广 Cookie 时保留持久化 Profile 中的全部推广域 Cookie。25 项相关单元测试通过；实测 `meituan_promotion_balance`（`ota_promotion_balance rows=1`）及 `meituan_promotion_performance --force`（`plans=2 launches=2`）均成功采集入库，并正常生成下一次 22–26 小时冷却。
+
 状态页在采集确认美团或携程登录失效后显示对应的登录提醒。宽屏放在左侧，窄屏放到采集任务上方，按钮定位到配置页的平台卡片。推广通沿用美团入口，按实际发生失效的会话提示。对应登录验证通过后清除提醒。状态页只读本地记录，沿用局部刷新。
 
 北斗星房态按当日占用范围计算房费。30001 夜审前房租审核报表可能仍包含当日预离房，核对每间占用房的房号和房型后，只汇总占用房的价格。额外的房号必须都是当日预离房。10042 的预计在住房数仍须一致，金额的正差仅在预离房数一致且差额不超过这些房间的房租合计时接受。只读实测中，剔除当日预离房后的在住房费与住店详情合计一致。

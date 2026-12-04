@@ -212,11 +212,24 @@ def promotion_browser():
         )
         try:
             context.add_init_script("Object.defineProperty(Navigator.prototype, 'webdriver', {get: () => false});")
+            promotion_cookies = [
+                {
+                    "name": cookie["name"],
+                    "value": cookie["value"],
+                    "domain": ".ebmidas.dianping.com",
+                    "path": "/",
+                    "sameSite": "None",
+                    "secure": True,
+                }
+                for cookie in cookie_entries(MEITUAN_PROMOTION_COOKIE, "https://ebmidas.dianping.com/")
+            ]
+            # 仅在配置了推广 Cookie 时，按名称清除同名的 host-only 残留，再注入到与 oauth-settoken 一致的 .ebmidas.dianping.com 域。
+            for cookie in promotion_cookies:
+                context.clear_cookies(domain="ebmidas.dianping.com", name=cookie["name"])
             cookies = (
                 cookie_entries(MEITUAN_ME_COOKIE, "https://me.meituan.com/")
                 + cookie_entries(MEITUAN_EB_COOKIE, "https://eb.meituan.com/")
-                + [{**cookie, "sameSite": "None", "secure": True}
-                   for cookie in cookie_entries(MEITUAN_PROMOTION_COOKIE, "https://ebmidas.dianping.com/")]
+                + promotion_cookies
             )
             if cookies:
                 context.add_cookies(cookies)
