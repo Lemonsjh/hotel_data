@@ -15,6 +15,7 @@ __pycache__/
 # Local configuration and secrets
 OTA采集服务/config/settings.json
 OTA采集服务/config/.settings.lock
+/yolo_pms/room_type_aliases.json
 **/*cookie*.txt
 **/pms_session*.json
 **/JD01_preOrderDetailReport.json

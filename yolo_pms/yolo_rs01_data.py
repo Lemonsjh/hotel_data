@@ -43,6 +43,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from yolo_common import (  # noqa: E402
     SOURCE_PLATFORM,
     Config,
+    RowIssues,
     YoloError,
     query,
     replace_snapshot,
@@ -176,23 +177,40 @@ def build_rows(records: list[dict[str, str]], config: Config, snapshot: datetime
     revenue_by_day: dict[date, Decimal] = {}
     channel_rows: dict[str, int] = {}
     missing_type: list[str] = []
+    issues = RowIssues("房费流水")
 
     for record in records:
+        issues.seen()
         payment_id = (record.get("payment_id") or "").strip()
         order_id = (record.get("order_id") or "").strip()
         trade_time = to_datetime(record.get("trade_time"))
+        label = payment_id or order_id or "(无流水号)"
         if not payment_id or not order_id or not trade_time:
-            raise YoloError("房费流水缺少流水号、订单号或交易时间。")
-        if payment_id in seen:
-            raise YoloError(f"房费流水号重复：{payment_id}")
-        seen.add(payment_id)
+            issues.skip("缺少流水号、订单号或交易时间", label)
+            continue
 
         day = business_date_of(trade_time)
         if day not in allowed:
-            # 05:00 边界若算错，这里会立刻暴露，而不是静默落到窗口外
-            raise YoloError(f"房费流水 {payment_id} 营业日 {day} 不在请求窗口内。")
+            issues.skip("营业日不在请求窗口内", f"{payment_id} → {day}")
+            continue
 
-        fee = to_decimal(record.get("room_fee"), "房费")
+        charge_subject = (record.get("charge_subject") or "").strip()
+        if not charge_subject:
+            issues.skip("缺少科目名称", payment_id)
+            continue
+        if not (record.get("room_fee") or "").strip():
+            issues.skip("缺少房费", payment_id)
+            continue
+        try:
+            fee = to_decimal(record.get("room_fee"), "房费")
+            daily_price = to_decimal(record.get("daily_price"), "当日房价")
+        except YoloError as exc:
+            issues.skip("数值非法", f"{payment_id} → {exc}")
+            continue
+        if payment_id in seen:
+            issues.skip("流水号重复", payment_id)
+            continue
+        seen.add(payment_id)
         if fee == 0:
             # 开房占位记录，金额为 0，不构成收入
             zero_amount += 1
@@ -200,9 +218,6 @@ def build_rows(records: list[dict[str, str]], config: Config, snapshot: datetime
         if fee < 0:
             negative_rows += 1
 
-        charge_subject = (record.get("charge_subject") or "").strip()
-        if not charge_subject:
-            raise YoloError(f"房费流水 {payment_id} 缺少科目名称。")
         stay_type = (record.get("booking_type") or "").strip() or None
         guest_type = (record.get("guest_type") or "").strip()
         remarks = (record.get("remarks") or "").strip()
@@ -213,7 +228,6 @@ def build_rows(records: list[dict[str, str]], config: Config, snapshot: datetime
         elif nights == 0:
             adjust_rows += 1
 
-        daily_price = to_decimal(record.get("daily_price"), "当日房价")
         room_type_name = (record.get("room_type_name") or "").strip()
         if not room_type_name:
             missing_type.append(payment_id)
@@ -263,6 +277,8 @@ def build_rows(records: list[dict[str, str]], config: Config, snapshot: datetime
         "revenue_by_day": revenue_by_day,
         "channel_rows": channel_rows,
         "rows_without_room_type": missing_type,
+        "issues": issues.summary(),
+        "issue_warnings": issues.warnings(),
     }
     return rows, stats
 
@@ -283,18 +299,33 @@ def reconcile(config: Config, days: list[date], stats: dict) -> dict:
         config, timeout=180, required=("business_date", "room_nights", "room_revenue"),
     )
     report: dict[date, tuple[Decimal, Decimal]] = {}
+    issues = RowIssues("对账查询")
+    allowed = set(days)
     for record in records:
+        issues.seen()
         raw = (record.get("business_date") or "").strip()
         if not raw:
+            issues.skip("缺少营业日")
             continue
         try:
             day = date.fromisoformat(raw)
         except ValueError:
-            raise YoloError(f"对账查询返回了无效营业日：{raw!r}") from None
-        report[day] = (
-            to_decimal(record.get("room_nights"), "报表房晚"),
-            to_decimal(record.get("room_revenue"), "报表房费"),
-        )
+            issues.skip("营业日格式非法", raw)
+            continue
+        if day not in allowed or day in report:
+            issues.skip("营业日越界或重复", raw)
+            continue
+        if any(not (record.get(field) or "").strip() for field in ("room_nights", "room_revenue")):
+            issues.skip("缺少房晚或房费", raw)
+            continue
+        try:
+            report[day] = (
+                to_decimal(record.get("room_nights"), "报表房晚"),
+                to_decimal(record.get("room_revenue"), "报表房费"),
+            )
+        except YoloError as exc:
+            issues.skip("数值非法", f"{day} → {exc}")
+            continue
 
     diffs = []
     for day in days:
@@ -324,6 +355,8 @@ def reconcile(config: Config, days: list[date], stats: dict) -> dict:
         "nights_diff": str(ledger_total_nights - report_total_nights),
         "revenue_diff": str(ledger_total_revenue - report_total_revenue),
         "diff_days": diffs,
+        "issues": issues.summary(),
+        "issue_warnings": issues.warnings(),
     }
 
 
@@ -343,12 +376,12 @@ def collect(config: Config, snapshot: datetime) -> dict:
         raise YoloError(f"房费流水在 {days[0]}~{days[-1]} 无数据，拒绝写入空结果。")
 
     rows, stats = build_rows(records, config, snapshot, days)
-    if not rows:
+    if not rows and not stats["issues"]["skipped_total"]:
         raise YoloError("窗口内房费流水全为零金额占位，拒绝写入空结果。")
 
     recon = reconcile(config, days, stats)
 
-    warnings = []
+    warnings = list(stats["issue_warnings"]) + list(recon["issue_warnings"])
     if stats["rows_without_room_type"]:
         warnings.append(
             f"{len(stats['rows_without_room_type'])} 条房费流水关联不到房型，"
@@ -362,7 +395,8 @@ def collect(config: Config, snapshot: datetime) -> dict:
         )
 
     dry_run = "--dry-run" in sys.argv
-    written = 0 if dry_run else replace_snapshot(
+    incomplete = bool(stats["issues"]["skipped_total"] or recon["issues"]["skipped_total"])
+    written = 0 if dry_run or incomplete else replace_snapshot(
         TABLE, COLUMNS, rows, config, tuple(days),
         unique_key="order_id,business_date,room_no,charge_subject,source_payment_id",
     )
@@ -380,7 +414,10 @@ def collect(config: Config, snapshot: datetime) -> dict:
         "row_count": len(rows),
         "written": written,
         "dry_run": dry_run,
+        "incomplete": incomplete,
         "warnings": warnings,
+        "skipped_rows": stats["issues"]["skipped_total"],
+        "skipped_detail": stats["issues"],
         "source_rows": stats["source_rows"],
         "zero_amount_skipped": stats["zero_amount_skipped"],
         "negative_rows": stats["negative_rows"],

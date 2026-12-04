@@ -8,8 +8,8 @@
 口径
   · 房晚 / 房费   窗口内逐日累加，同源于 T_Web_ReportMultiple「房型分类统计」
   · 房型房量      房号清单按最近一次入住归到房型后计数（与实时快照同一算法）
-  · room_count    房型房量 × 30，即 30 天累计房日
-  · 出租率        房晚 / 房日，房日为 0 时留 NULL
+  · room_count    房型房量 × 30；无对应房号时留 NULL
+  · 出租率        房晚 / 房日，无房日时留 NULL
   · 均价 / RevPAR 房费 / 房晚、房费 / 房日
   · overnight_*   与整日口径同值，沿用其他 PMS 的填法
 
@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from yolo_common import (  # noqa: E402
     SOURCE_PLATFORM,
     Config,
+    RowIssues,
     YoloError,
     query,
     replace_batch,
@@ -39,9 +40,9 @@ from yolo_common import (  # noqa: E402
 )
 from yolo_room_status_data import (  # noqa: E402
     ROOM_LOOKBACK_DAYS,
-    fetch_room_type_ids,
     fetch_rooms,
     to_decimal,
+    to_int,
 )
 from yolo_sql import JL11_SUMMARY_QUERY, ROOM_TYPE_GROUP  # noqa: E402
 
@@ -87,43 +88,58 @@ def fetch_summary(config: Config, start: date, end: date) -> list[dict[str, str]
     return rows
 
 
-def fetch_capacity(config: Config, today: date) -> dict[str, int]:
+def fetch_capacity(config: Config, today: date) -> tuple[dict[str, int], RowIssues]:
     """房型 → 房号数。与实时快照用同一条查询，保证两处房量口径一致。"""
     capacity: dict[str, int] = {}
-    for room in fetch_rooms(config, today - timedelta(days=ROOM_LOOKBACK_DAYS)):
-        name = room["room_type_name"].strip()
-        if not name:
-            raise YoloError(f"房号 {room['room_no']} 查不到房型，拒绝汇总 JL11。")
+    issues = RowIssues("房号清单")
+    rooms = fetch_rooms(config, today - timedelta(days=ROOM_LOOKBACK_DAYS))
+    seen: set[str] = set()
+    for room in rooms:
+        issues.seen()
+        room_no = room["room_no"].strip()
+        name = (room["room_type_name"] or "").strip()
+        if not room_no or not name:
+            issues.skip("房号或房型缺失", room_no or name)
+            continue
+        if room_no in seen:
+            issues.skip("房号重复", room_no)
+            continue
+        seen.add(room_no)
         capacity[name] = capacity.get(name, 0) + 1
-    if not capacity:
-        raise YoloError("房号清单为空，无法确定房型房量。")
-    return capacity
+    return capacity, issues
 
 
 def build_rows(records: list[dict[str, str]], capacity: dict[str, int],
-               type_ids: dict[str, str], config: Config, snapshot: datetime,
+               config: Config, snapshot: datetime,
                start: date, end: date) -> tuple[list[dict], dict]:
-    """把窗口累计值展开成房型汇总行；房量为 0 时只留 NULL 分母，不虚构出租率。"""
+    """按报表房型名称保留完整的历史房晚与房费。"""
     hotel_rooms = None
     seen: set[str] = set()
     rows: list[dict] = []
     no_capacity: list[str] = []
+    issues = RowIssues("房型汇总")
 
     for record in records:
+        issues.seen()
         name = (record.get("room_type_name") or "").strip()
         if not name:
-            raise YoloError("经营报表存在空房型名称。")
+            issues.skip("空房型名称", "经营报表该行无 F_TotalType")
+            continue
         if name in seen:
-            raise YoloError(f"经营报表房型重复：{name}")
+            issues.skip("房型重复", name)
+            continue
         seen.add(name)
-        if name not in type_ids:
-            raise YoloError(f"房型「{name}」不在 T_RoomInApps 中，请先在余乐通上架该房型。")
-
-        nights = to_decimal(record.get("room_nights"))
-        revenue = to_decimal(record.get("room_revenue"))
+        try:
+            nights = to_decimal(record.get("room_nights"))
+            revenue = to_decimal(record.get("room_revenue"))
+            report_capacity = to_int(record.get("hotel_rooms"))
+        except YoloError as exc:
+            issues.skip("数值非法", f"{name} → {exc}")
+            continue
         if nights < 0 or revenue < 0:
-            raise YoloError(f"经营报表出现负值：{name}")
-        hotel_rooms = max(hotel_rooms or 0, int(to_decimal(record.get("hotel_rooms") or "0")))
+            issues.skip("出现负值", f"{name} → 房晚 {nights} / 房费 {revenue}")
+            continue
+        hotel_rooms = max(hotel_rooms or 0, report_capacity)
 
         rooms = capacity.get(name, 0)
         if not rooms:
@@ -142,7 +158,7 @@ def build_rows(records: list[dict[str, str]], capacity: dict[str, int],
             "room_type_name": name,
             "dimension_code": "",
             "dimension_name": "",
-            "room_count": rounded(room_days),
+            "room_count": rounded(room_days) if room_days else None,
             "room_nights": rounded(nights),
             "occupancy_rate": rounded(nights * 100 / room_days) if room_days else None,
             "room_revenue": rounded(revenue),
@@ -153,9 +169,6 @@ def build_rows(records: list[dict[str, str]], capacity: dict[str, int],
             "snapshot_time": snapshot,
         })
 
-    if not rows:
-        raise YoloError("JL11 未产生任何房型行，拒绝写入。")
-
     total_rooms = sum(capacity.get(row["room_type_name"], 0) for row in rows)
     stats = {
         "hotel_rooms_by_report": hotel_rooms,
@@ -165,6 +178,8 @@ def build_rows(records: list[dict[str, str]], capacity: dict[str, int],
         "room_days_total": total_rooms * COLLECTION_DAYS,
         "room_nights_total": rounded(sum((row["room_nights"] for row in rows), Decimal(0))),
         "room_revenue_total": rounded(sum((row["room_revenue"] for row in rows), Decimal(0))),
+        "issues": issues.summary(),
+        "issue_warnings": issues.warnings(),
     }
     return rows, stats
 
@@ -173,11 +188,10 @@ def collect(config: Config, snapshot: datetime) -> dict:
     start, end = report_window(snapshot.date())
 
     records = fetch_summary(config, start, end)
-    capacity = fetch_capacity(config, snapshot.date())
-    type_ids = fetch_room_type_ids(config)
-    rows, stats = build_rows(records, capacity, type_ids, config, snapshot, start, end)
+    capacity, capacity_issues = fetch_capacity(config, snapshot.date())
+    rows, stats = build_rows(records, capacity, config, snapshot, start, end)
 
-    warnings = []
+    warnings = list(capacity_issues.warnings()) + list(stats["issue_warnings"])
     if stats["room_types_without_capacity"]:
         warnings.append(
             f"房号清单里没有房型 {stats['room_types_without_capacity']}，"
@@ -189,8 +203,12 @@ def collect(config: Config, snapshot: datetime) -> dict:
             f"{stats['hotel_rooms_by_report']} 间不一致，出租率分母可能偏小"
         )
 
+    skipped_rows = stats["issues"]["skipped_total"] + capacity_issues.total
+    incomplete = bool(skipped_rows or not rows)
+    if incomplete:
+        warnings.append("JL11 房型汇总或房号清单不完整，保留上次快照。")
     dry_run = "--dry-run" in sys.argv
-    written = 0 if dry_run else replace_batch(
+    written = 0 if dry_run or incomplete else replace_batch(
         TABLE, COLUMNS, rows, config, unique_key="room_type_name")
 
     for message in warnings:
@@ -207,8 +225,11 @@ def collect(config: Config, snapshot: datetime) -> dict:
         "written": written,
         "dry_run": dry_run,
         "warnings": warnings,
+        "incomplete": incomplete,
+        "skipped_rows": skipped_rows,
+        "capacity_skipped_rows": capacity_issues.total,
         "days": COLLECTION_DAYS,
-        **{key: value for key, value in stats.items() if key != "capacity"},
+        **{key: value for key, value in stats.items() if key not in ("capacity", "issue_warnings")},
         "basis": "房晚/房费取房型分类统计窗口累计；房量取房号清单按最近一次入住归型后计数，"
                  "room_count=房量×30；出租率=房晚/房日，ADR=房费/房晚，RevPAR=房费/房日",
     }

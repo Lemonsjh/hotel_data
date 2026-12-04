@@ -5,7 +5,7 @@
 设计约束
   · 查询护栏只防代码误用，真实隔离依赖源库的只读账号
   · 只用标准库 + pymysql，不新增 pip 依赖，可跑在便携 runtime 上
-  · 采集失败一律抛错，绝不补零写脏数据
+  · 行级异常记入摘要，结果不完整的采集范围保留旧数据并在下轮重试
 """
 from __future__ import annotations
 
@@ -20,8 +20,11 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
 
 from yolo_config import Config, YoloError, find_client
+from yolo_room_type_aliases import apply_room_type_aliases
+from yolo_row_issues import RowIssues
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from mysql_connection import connect_mysql  # noqa: E402
 from OTA采集服务.pms_history_retention import cleanup_rows  # noqa: E402
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -226,12 +229,9 @@ def check_reachable(config: Config, timeout: float = 3.0) -> tuple[bool, str]:
 
 
 def mysql_connection(config: Config):
-    import pymysql
-
-    settings = dict(config.mysql)
-    if not settings.get("host"):
+    if not config.mysql.get("host"):
         raise YoloError("未配置 MySQL 连接信息，无法落库。")
-    return pymysql.connect(**settings)
+    return connect_mysql({"connect_timeout": 15, **config.mysql}, attempts=4)
 
 
 def save_output(filename: str, payload: dict[str, Any], config: Config) -> Path:
@@ -402,6 +402,10 @@ def report_main(report_key: str, collect: Callable[[Config, datetime], dict[str,
         raise YoloError(f"数据库不可达：{detail}")
 
     result = collect(config, datetime.now().replace(microsecond=0))
+    if result.get("incomplete") and "--dry-run" not in sys.argv:
+        raise YoloError(f"[{report_key}] 本轮数据不完整，受影响范围保留原数据，待下轮重试。")
+    skipped = result.get("skipped_rows")
+    extra = f" skipped={skipped}" if skipped else ""
     print(f"OK [{report_key}] business_date={result.get('business_date')} "
-          f"rows={result.get('row_count')} written={result.get('written')}")
+          f"rows={result.get('row_count')} written={result.get('written')}{extra}")
     return 0

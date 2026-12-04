@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from yolo_common import (  # noqa: E402
     SOURCE_PLATFORM,
     Config,
+    RowIssues,
     YoloError,
     query,
     replace_snapshot,
@@ -124,29 +125,41 @@ def build_rows(records: list[dict[str, str]], config: Config, snapshot: datetime
     ignored: dict[str, int] = {}
     seen: set[tuple] = set()
     adr_mismatch = 0
+    issues = RowIssues("经营报表")
 
     for record in records:
+        issues.seen()
         raw_day = (record.get("business_date") or "").strip()
         group = (record.get("dimension_group") or "").strip()
         name = (record.get("dimension_value") or "").strip()
+        label = f"{raw_day or '(无日期)'} {group or '(无分类)'} {name or '(无维度)'}"
         if not raw_day or not group or not name:
-            raise YoloError("经营报表存在缺少营业日、分类或维度值的行。")
+            issues.skip("缺少营业日、分类或维度值", label)
+            continue
         try:
             day = date.fromisoformat(raw_day)
         except ValueError:
-            raise YoloError(f"经营报表营业日无效：{raw_day!r}") from None
+            issues.skip("营业日格式非法", f"{label} → {raw_day!r}")
+            continue
         if day not in days:
-            raise YoloError(f"经营报表返回了非请求营业日：{day}")
+            issues.skip("营业日不在请求窗口内", label)
+            continue
         if (day, group, name) in seen:
-            raise YoloError(f"经营报表维度重复：{day} {group} {name}")
-        seen.add((day, group, name))
-
-        total_rooms = number(record.get("total_rooms"), "总房数")
-        nights = number(record.get("room_nights"), "房晚")
-        revenue = number(record.get("room_revenue"), "房费")
-        source_adr = number(record.get("adr"), "平均房价")
+            issues.skip("维度重复，保留首行", label)
+            continue
+        try:
+            total_rooms = number(record.get("total_rooms"), "总房数")
+            nights = number(record.get("room_nights"), "房晚")
+            revenue = number(record.get("room_revenue"), "房费")
+            source_adr = number(record.get("adr"), "平均房价")
+        except YoloError as exc:
+            issues.skip("数值非法", f"{label} → {exc}")
+            continue
         if nights < 0 or revenue < 0:
-            raise YoloError(f"经营报表出现负值：{day} {group} {name}")
+            issues.skip("出现负值", f"{label} → 房晚 {nights} / 房费 {revenue}")
+            continue
+
+        seen.add((day, group, name))
         if group in SOURCE_ADR_GROUPS and nights and abs(source_adr - revenue / nights) > Decimal("0.02"):
             adr_mismatch += 1
 
@@ -185,6 +198,8 @@ def build_rows(records: list[dict[str, str]], config: Config, snapshot: datetime
         "totals_by_day": {day: totals[day] for day in totals},
         "ignored_groups": ignored,
         "adr_mismatch": adr_mismatch,
+        "issues": issues.summary(),
+        "issue_warnings": issues.warnings(),
     }
     return jl01, jy01, stats
 
@@ -200,15 +215,14 @@ def collect(config: Config, snapshot: datetime) -> dict:
         raise YoloError(f"经营报表在 {days[0]}~{days[-1]} 无数据，拒绝写入空结果。")
 
     jl01_rows, jy01_rows, stats = build_rows(records, config, snapshot, days)
-    if not jl01_rows and not jy01_rows:
-        raise YoloError("经营报表未产生任何可映射维度，请检查口径配置。")
+    covered = {row["business_date"] for row in jy01_rows}
+    incomplete = bool(stats["issues"]["skipped_total"] or days[-1] not in covered)
 
     room_nights = stats["nights_by_group"].get(ROOM_TYPE_GROUP, Decimal(0))
     strategy_nights = stats["nights_by_group"].get(STRATEGY_GROUP, Decimal(0))
-    warnings = []
+    warnings = list(stats["issue_warnings"])
     if not jl01_rows:
         warnings.append(f"营业日 {days[0]}~{days[-1]} 无房型维度数据")
-    covered = {row["business_date"] for row in jy01_rows}
     missing = [day.isoformat() for day in days if day not in covered]
     if missing:
         warnings.append(f"{len(missing)} 个营业日无房型合计，未生成总营业指标：{', '.join(missing)}")
@@ -219,12 +233,14 @@ def collect(config: Config, snapshot: datetime) -> dict:
 
     dry_run = "--dry-run" in sys.argv
     written = 0
-    if not dry_run:
+    # 两张表按整日替换，房型缺行时不能用部分房费重算全店合计。
+    if not dry_run and not incomplete:
+        write_days = tuple(sorted(covered))
         if jl01_rows:
-            written += replace_snapshot(JL01_TABLE, JL01_COLUMNS, jl01_rows, config, tuple(days),
+            written += replace_snapshot(JL01_TABLE, JL01_COLUMNS, jl01_rows, config, write_days,
                                         unique_key="business_date,room_type_name")
         if jy01_rows:
-            written += replace_snapshot(JY01_TABLE, JY01_COLUMNS, jy01_rows, config, tuple(days),
+            written += replace_snapshot(JY01_TABLE, JY01_COLUMNS, jy01_rows, config, write_days,
                                         unique_key="business_date,dimension_type,dimension_name")
 
     for message in warnings:
@@ -241,7 +257,10 @@ def collect(config: Config, snapshot: datetime) -> dict:
         "jy01_rows": len(jy01_rows),
         "written": written,
         "dry_run": dry_run,
+        "incomplete": incomplete,
         "warnings": warnings,
+        "skipped_rows": stats["issues"]["skipped_total"],
+        "skipped_detail": stats["issues"],
         "total_rooms_by_date": {day.isoformat(): str(agg["rooms"]) for day, agg in stats["totals_by_day"].items()},
         "room_nights_by_group": {key: str(value) for key, value in stats["nights_by_group"].items()},
         "ignored_groups": stats["ignored_groups"],

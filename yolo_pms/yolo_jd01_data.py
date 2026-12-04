@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from yolo_common import (  # noqa: E402
     SOURCE_PLATFORM,
     Config,
+    RowIssues,
     YoloError,
     cleanup_rows,
     mysql_connection,
@@ -72,21 +73,35 @@ def to_decimal(value: str | None, label: str) -> Decimal | None:
     if not text:
         return None
     try:
-        return Decimal(text)
+        amount = Decimal(text)
     except InvalidOperation:
         raise YoloError(f"{label} 数值无效：{value!r}") from None
+    if not amount.is_finite():
+        raise YoloError(f"{label} 含非有限数值。")
+    return amount
 
 
-def build_rows(records: list[dict[str, str]], config: Config, snapshot: datetime) -> list[dict]:
+def build_rows(records: list[dict[str, str]], config: Config,
+               snapshot: datetime) -> tuple[list[dict], RowIssues]:
     rows: list[dict] = []
     seen: set[str] = set()
+    issues = RowIssues("订单")
 
     for record in records:
+        issues.seen()
         order_id = (record.get("order_id") or "").strip()
         if not order_id:
-            raise YoloError("订单查询返回了空单号。")
+            issues.skip("空单号", "源数据缺 F_ID")
+            continue
+        try:
+            room_price = to_decimal(record.get("room_price"), "房价")
+            prepayment = to_decimal(record.get("prepayment"), "已收金额")
+        except YoloError as exc:
+            issues.skip("数值非法", f"{order_id} → {exc}")
+            continue
         if order_id in seen:
-            raise YoloError(f"订单查询单号重复：{order_id}")
+            issues.skip("单号重复", order_id)
+            continue
         seen.add(order_id)
 
         rows.append({
@@ -105,8 +120,8 @@ def build_rows(records: list[dict[str, str]], config: Config, snapshot: datetime
             # 余乐通一单对应一间房，房间数以单为单位
             "room_count": 1,
             "price_type": (record.get("price_type") or "").strip() or None,
-            "room_price": to_decimal(record.get("room_price"), "房价"),
-            "prepayment": to_decimal(record.get("prepayment"), "已收金额"),
+            "room_price": room_price,
+            "prepayment": prepayment,
             "guarantee_method": None,
             "booking_status": (record.get("booking_status") or "").strip() or None,
             "hold_time": None,
@@ -114,7 +129,7 @@ def build_rows(records: list[dict[str, str]], config: Config, snapshot: datetime
             "operator_name": (record.get("operator_name") or "").strip() or None,
             "snapshot_time": snapshot,
         })
-    return rows
+    return rows, issues
 
 
 def sync_rows(rows: list[dict], config: Config, start: datetime) -> int:
@@ -158,11 +173,14 @@ def collect(config: Config, snapshot: datetime) -> dict:
         BOOKING_QUERY.format(start=start.strftime("%Y-%m-%d %H:%M:%S")),
         config, timeout=180, required=("order_id", "arrival_time", "booking_status"),
     )
-    rows = build_rows(records, config, snapshot)
+    rows, issues = build_rows(records, config, snapshot)
 
     dry_run = "--dry-run" in sys.argv
-    written = 0 if dry_run or not rows else sync_rows(rows, config, start)
-    if not rows:
+    incomplete = bool(issues.total)
+    written = 0 if dry_run or incomplete or not rows else sync_rows(rows, config, start)
+    for message in issues.warnings():
+        print(f"WARN {message}")
+    if not rows and not incomplete:
         print(f"WARN 窗口内（{start:%Y-%m-%d} 之后）无订单记录")
 
     future = [row for row in rows if row["arrival_time"] and row["arrival_time"] > snapshot]
@@ -177,6 +195,9 @@ def collect(config: Config, snapshot: datetime) -> dict:
         "max_arrival_time": max((row["arrival_time"] for row in future), default=None),
         "written": written,
         "dry_run": dry_run,
+        "incomplete": incomplete,
+        "skipped_rows": issues.total,
+        "skipped_detail": issues.summary(),
         "business_date": snapshot.date().isoformat(),
     }
     save_output(SUMMARY_FILE, summary, config)

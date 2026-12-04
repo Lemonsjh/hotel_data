@@ -32,7 +32,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from yolo_common import (  # noqa: E402
     SOURCE_PLATFORM,
+    RowIssues,
     YoloError,
+    apply_room_type_aliases,
     cleanup_rows,
     mysql_connection,
     query,
@@ -78,23 +80,27 @@ def business_window(moment: datetime) -> tuple[date, datetime, datetime]:
     return day, start, start + timedelta(days=1)
 
 
-def to_decimal(value: str) -> Decimal:
+def to_decimal(value: str | None) -> Decimal:
     """客户端会把 0.00 输出成 .00，需补前导零后再解析。"""
     text = (value or "").strip()
-    if not text:
-        return Decimal("0")
     if text.startswith("."):
         text = "0" + text
     elif text.startswith("-."):
         text = "-0" + text[1:]
     try:
-        return Decimal(text)
+        result = Decimal(text)
     except InvalidOperation:
         raise YoloError(f"无法解析数值：{value!r}") from None
+    if not result.is_finite():
+        raise YoloError(f"无法解析数值：{value!r}")
+    return result
 
 
-def to_int(value: str) -> int:
-    return int(to_decimal(value))
+def to_int(value: str | None) -> int:
+    number = to_decimal(value)
+    if number < 0 or number != number.to_integral_value():
+        raise YoloError(f"计数必须是非负整数：{value!r}")
+    return int(number)
 
 
 def rounded(value: Decimal) -> Decimal:
@@ -112,8 +118,12 @@ def stamp_text(moment: datetime) -> str:
 # ---------------------------------------------------------------------------
 
 
-def fetch_room_type_ids(config) -> dict[str, str]:
-    """房型名称 → 余乐通房型标识（T_RoomInApps.f_id）。"""
+def fetch_room_type_ids(config) -> tuple[dict[str, str], dict[str, str]]:
+    """房型名称 → 余乐通房型标识（T_RoomInApps.f_id），并补入历史房型别名。
+
+    返回 (映射, 实际生效的别名)。别名只用于「已从 T_RoomInApps 删除、
+    但房间仍在营」的房型，编号取历史值，保证同一房型不会在维度上裂开。
+    """
     rows = query(ROOM_TYPE_ID_QUERY, config, timeout=120,
                  required=("pms_room_type_id", "room_type_name"))
     mapping = {
@@ -123,7 +133,8 @@ def fetch_room_type_ids(config) -> dict[str, str]:
     }
     if not mapping:
         raise YoloError("T_RoomInApps 没有可用房型，无法确定 pms_room_type_id。")
-    return mapping
+    applied = apply_room_type_aliases(mapping, config.hotel_id)
+    return mapping, applied
 
 
 def fetch_rooms(config, since: date) -> list[dict[str, str]]:
@@ -134,24 +145,38 @@ def fetch_rooms(config, since: date) -> list[dict[str, str]]:
     return rows
 
 
-def fetch_revenue(config, start: datetime, end: datetime) -> tuple[dict[str, dict], dict]:
-    """房型 → 营业日房费与折算房晚；同时返回无主流水统计。"""
+def fetch_revenue(config, start: datetime, end: datetime) -> tuple[dict[str, dict], dict, RowIssues]:
+    """房型 → 营业日房费与折算房晚；同时返回无主流水统计与逐行异常台账。"""
     window = {"start": stamp_text(start), "end": stamp_text(end)}
     revenue: dict[str, dict] = {}
+    issues = RowIssues("房费")
     for row in query(ROOM_REVENUE_QUERY.format(**window), config, timeout=180,
-                     required=("room_type_name", "room_revenue", "room_nights")):
-        revenue[row["room_type_name"].strip()] = {
-            "room_revenue": to_decimal(row["room_revenue"]),
-            "room_nights": to_decimal(row["room_nights"]),
-            "charge_count": to_int(row.get("charge_count", "0")),
-        }
+                     required=("room_type_name", "room_revenue", "room_nights", "charge_count")):
+        issues.seen()
+        name = (row["room_type_name"] or "").strip()
+        try:
+            if name in revenue:
+                raise YoloError("房费汇总房型重复")
+            revenue[name] = {
+                "room_revenue": to_decimal(row["room_revenue"]),
+                "room_nights": to_decimal(row["room_nights"]),
+                "charge_count": to_int(row["charge_count"]),
+            }
+        except YoloError as exc:
+            issues.skip("房费数值非法，该房型房费留空", f"{name or '(空房型)'} → {exc}")
+            revenue[name] = {"room_revenue": None, "room_nights": None, "charge_count": None}
 
     orphans = query(ROOM_ORPHAN_REVENUE_QUERY.format(**window), config, timeout=120)
     orphan = orphans[0] if orphans else {}
-    return revenue, {
-        "orphan_count": to_int(orphan.get("orphan_count", "0")),
-        "orphan_revenue": to_decimal(orphan.get("orphan_revenue", "0")),
-    }
+    try:
+        orphan_stats = {
+            "orphan_count": to_int(orphan.get("orphan_count", "0")),
+            "orphan_revenue": to_decimal(orphan.get("orphan_revenue", "0")),
+        }
+    except YoloError:
+        issues.skip("无主流水统计无法解析", str(orphan))
+        orphan_stats = {"orphan_count": None, "orphan_revenue": None}
+    return revenue, orphan_stats, issues
 
 
 # ---------------------------------------------------------------------------
@@ -161,31 +186,46 @@ def fetch_revenue(config, start: datetime, end: datetime) -> tuple[dict[str, dic
 
 def build_rows(rooms: list[dict[str, str]], type_ids: dict[str, str],
                revenue: dict[str, dict], config,
-               moment: datetime, stay_date: date) -> list[dict]:
-    """房号聚合到房型，再并入房费；任何口径异常都抛错，不写半成品。"""
+               moment: datetime, stay_date: date) -> tuple[list[dict], dict[str, int], RowIssues]:
+    """房号聚合到房型并关联房费；有缺口时只生成诊断预览。"""
     buckets: dict[str, dict] = {}
     seen: set[str] = set()
+    skipped: dict[str, int] = {}
+    issues = RowIssues("房态")
+
     for room in rooms:
+        issues.seen()
         room_no = room["room_no"].strip()
         if not room_no:
-            raise YoloError("房态存在空房号，拒绝替换实时快照。")
+            issues.skip("空房号", "该行 F_KeyId 为空")
+            continue
         if room_no in seen:
-            raise YoloError(f"房号 {room_no} 在房态中出现多次，拒绝替换实时快照。")
+            issues.skip("房号重复，保留首行", room_no)
+            continue
         seen.add(room_no)
 
         name = room["room_type_name"].strip()
         if not name:
-            raise YoloError(f"房号 {room_no} 查不到房型，拒绝替换实时快照。")
-        if name not in type_ids:
-            raise YoloError(f"房型「{name}」不在 T_RoomInApps 中，请先在余乐通上架该房型。")
+            issues.skip("查不到房型", f"房号 {room_no}")
+            continue
+        if not type_ids.get(name):
+            skipped[name] = skipped.get(name, 0) + 1
+            issues.skip("房型没有有效标识", f"房号 {room_no} → {name}")
+            continue
+        try:
+            inhouse = to_int(room["inhouse_count"])
+        except YoloError:
+            issues.skip("在住数非法", f"房号 {room_no} → {room.get('inhouse_count')!r}")
+            continue
 
         bucket = buckets.setdefault(name, {"total": 0, "occupied": 0})
         bucket["total"] += 1
-        bucket["occupied"] += int(to_int(room["inhouse_count"]) > 0)
+        bucket["occupied"] += int(inhouse > 0)
 
-    unknown = sorted(set(revenue) - set(buckets))
-    if unknown:
-        raise YoloError(f"房费含房态中不存在的房型 {unknown}，请检查房态有效范围。")
+    unknown = sorted(set(revenue) - set(buckets) - set(skipped))
+    for name in unknown:
+        issues.skip("房费所属房型不在房态中，房费未计入",
+                    f"{name} → {revenue[name].get('room_revenue')} 元")
 
     rows: list[dict] = []
     # 按房型标识排序，保证每次采集的行序稳定；zfill 让数值序与字典序一致
@@ -211,10 +251,10 @@ def build_rows(rooms: list[dict[str, str]], type_ids: dict[str, str],
             "available_rooms": Decimal(total - occupied),
             "overbooking_rooms": None,
             "room_revenue": room_revenue,
-            "adr": rounded(room_revenue / nights) if nights else None,
-            "revpar": rounded(room_revenue / total) if total else None,
+            "adr": rounded(room_revenue / nights) if room_revenue is not None and nights else None,
+            "revpar": rounded(room_revenue / total) if room_revenue is not None else None,
         })
-    return rows
+    return rows, skipped, issues
 
 
 # ---------------------------------------------------------------------------
@@ -295,40 +335,58 @@ def collect(config, moment: datetime) -> dict:
     stay_date, start, end = business_window(moment)
     since = moment.date() - timedelta(days=ROOM_LOOKBACK_DAYS)
 
-    type_ids = fetch_room_type_ids(config)
+    type_ids, aliased = fetch_room_type_ids(config)
     rooms = fetch_rooms(config, since)
-    revenue, orphan = fetch_revenue(config, start, end)
-    rows = build_rows(rooms, type_ids, revenue, config, moment, stay_date)
-
+    revenue, orphan, revenue_issues = fetch_revenue(config, start, end)
+    rows, skipped_types, issues = build_rows(rooms, type_ids, revenue, config, moment, stay_date)
+    skipped_fees = [revenue.get(name, {}).get("room_revenue", Decimal("0")) for name in skipped_types]
+    skipped_revenue = None if None in skipped_fees else rounded(sum(skipped_fees, Decimal("0")))
+    incomplete = bool(issues.total or revenue_issues.total or not rows)
     dry_run = "--dry-run" in sys.argv
-    written = 0 if dry_run else sync_snapshot(rows, config)
+    written = 0 if dry_run or incomplete else sync_snapshot(rows, config)
+
+    for message in issues.warnings() + revenue_issues.warnings():
+        print(f"WARN {message}")
+    if aliased:
+        detail = "、".join(f"{name}→{ident}" for name, ident in sorted(aliased.items()))
+        print(f"WARN 房型不在 T_RoomInApps，已按 room_type_aliases.json 的历史编号计入房态：{detail}")
+    if skipped_types:
+        detail = "、".join(f"{name}（{count} 间）" for name, count in sorted(skipped_types.items()))
+        print(f"WARN 房型缺少有效标识：{detail}，请到余乐通更正这些房间的房型档案。")
+    if incomplete:
+        print("WARN 房态房量或房费不完整，保留上次预测及小时快照。")
 
     if orphan["orphan_count"]:
         print(f"WARN {orphan['orphan_count']} 笔房费关联不到入住单，"
               f"合计 {orphan['orphan_revenue']} 元未计入房型口径。")
 
-    save_output(SUMMARY_FILE, {
+    summary = {
         "report": "room_status",
         "source_platform": SOURCE_PLATFORM,
         "hotel_id": config.hotel_id,
         "business_date": stay_date.isoformat(),
         "snapshot_time": moment.isoformat(timespec="seconds"),
         "window": [start.isoformat(), end.isoformat()],
-        "room_count": len(rooms),
-        "inhouse_rooms": sum(1 for room in rooms if to_int(room["inhouse_count"]) > 0),
+        "source_room_count": len(rooms),
+        "room_count": int(sum(row["total_rooms"] for row in rows)),
+        "inhouse_rooms": int(sum(row["occupied_rooms"] for row in rows)),
         "row_count": len(rows),
         "written": written,
         "dry_run": dry_run,
+        "incomplete": incomplete,
+        "skipped_rows": issues.total + revenue_issues.total,
+        "skipped_detail": {**issues.summary(), "revenue": revenue_issues.summary()},
+        "skipped_room_types": skipped_types,
+        "skipped_room_count": sum(skipped_types.values()),
+        "skipped_room_revenue": skipped_revenue,
+        "alias_room_types": aliased,
         "orphan_revenue": orphan,
         "basis": "房量取近30天有房态记录或当前在住的房号；房费为营业日05:00起累计实际值，"
                  "钟点房按0.5房晚折算；超预订余乐通无此概念，留空",
         "rows": rows,
-    }, config)
-    return {
-        "business_date": stay_date.isoformat(),
-        "row_count": len(rows),
-        "written": written,
     }
+    save_output(SUMMARY_FILE, summary, config)
+    return summary
 
 
 def main() -> int:

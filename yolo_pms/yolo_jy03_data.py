@@ -50,6 +50,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from yolo_common import (  # noqa: E402
     SOURCE_PLATFORM,
     Config,
+    RowIssues,
     YoloError,
     mysql_connection,
     query,
@@ -227,29 +228,43 @@ def build_rows(records: list[dict[str, str]], config: Config, snapshot: datetime
                months: list[date]) -> tuple[list[dict], dict]:
     """按营业日归集，再逐月取「最后一个报表日的月累计」作为该月指标。"""
     daily: dict[date, dict[str, Decimal | int]] = {}
+    issues = RowIssues("经营报表")
     for record in records:
+        issues.seen()
         raw_day = (record.get("business_date") or "").strip()
         if not raw_day:
-            raise YoloError("经营报表存在缺少营业日的行。")
+            issues.skip("缺少营业日", "(该行无 F_ReportDayfrom)")
+            continue
         try:
             day = date.fromisoformat(raw_day)
         except ValueError:
-            raise YoloError(f"经营报表营业日无效：{raw_day!r}") from None
+            issues.skip("营业日格式非法", repr(raw_day))
+            continue
         if day > snapshot.date():
-            raise YoloError(f"经营报表返回了未来营业日：{day}")
+            issues.skip("营业日跑到今天之后", str(day))
+            continue
+        try:
+            rooms = int(number(record.get("total_rooms"), "总房数"))
+            day_nights = number(record.get("day_nights"), "当日房晚")
+            day_revenue = number(record.get("day_revenue"), "当日房费")
+            month_nights = number(record.get("month_nights"), "月累计房晚")
+            month_revenue = number(record.get("month_revenue"), "月累计房费")
+        except YoloError as exc:
+            issues.skip("数值非法", f"{day} → {exc}")
+            continue
 
         agg = daily.setdefault(day, {
             "rooms": 0, "day_nights": ZERO, "day_revenue": ZERO,
             "month_nights": ZERO, "month_revenue": ZERO,
         })
         # 源表每行 F_TotalRooms 都是酒店总房量而非房型房量，故取最大值。
-        agg["rooms"] = max(int(agg["rooms"]), int(number(record.get("total_rooms"), "总房数")))
-        agg["day_nights"] += number(record.get("day_nights"), "当日房晚")
-        agg["day_revenue"] += number(record.get("day_revenue"), "当日房费")
-        agg["month_nights"] += number(record.get("month_nights"), "月累计房晚")
-        agg["month_revenue"] += number(record.get("month_revenue"), "月累计房费")
+        agg["rooms"] = max(int(agg["rooms"]), rooms)
+        agg["day_nights"] += day_nights
+        agg["day_revenue"] += day_revenue
+        agg["month_nights"] += month_nights
+        agg["month_revenue"] += month_revenue
 
-    if not daily:
+    if not daily and not issues.total:
         raise YoloError("经营报表在请求月份内无任何数据，拒绝写入空结果。")
 
     today = snapshot.date()
@@ -285,7 +300,8 @@ def build_rows(records: list[dict[str, str]], config: Config, snapshot: datetime
         nights = latest["month_nights"]
         revenue = latest["month_revenue"]
         if nights < 0 or revenue < 0:
-            raise YoloError(f"经营报表 {key} 出现负的月累计：{nights} 房晚 / {revenue} 元")
+            issues.skip("月累计为负，整月跳过", f"{key} → {nights} 房晚 / {revenue} 元")
+            continue
 
         # 房日截止日取「应有截止日」与「最后一个有报表的营业日」中较早者。
         # 数据完整的月份两者相等，按日历天算；数据不全的月份（漏跑、夜审中断）
@@ -296,7 +312,8 @@ def build_rows(records: list[dict[str, str]], config: Config, snapshot: datetime
         room_days = room_days_of({day: int(daily[day]["rooms"]) for day in days},
                                  month, room_day_end)
         if room_days <= 0:
-            raise YoloError(f"{key} 房量为 0，无法计算出租率，拒绝写入。")
+            issues.skip("房量为 0 无法算出出租率，整月跳过", key)
+            continue
 
         rows.append({
             "hotel_name": config.hotel_name,
@@ -342,7 +359,7 @@ def build_rows(records: list[dict[str, str]], config: Config, snapshot: datetime
                 f"房费 {revenue} < {daily_revenue}），请核对余乐通夜审"
             )
 
-    if not rows:
+    if not rows and not issues.total:
         raise YoloError(f"请求的 {len(months)} 个月份均无可用数据，拒绝写入。")
 
     stats = {
@@ -350,8 +367,9 @@ def build_rows(records: list[dict[str, str]], config: Config, snapshot: datetime
         "detail": detail,
         "same_period_day": cutoff,
         "skipped_months": skipped,
+        "issues": issues.summary(),
     }
-    return rows, {"warnings": warnings, **stats}
+    return rows, {"warnings": issues.warnings() + warnings, **stats}
 
 
 # ---------------------------------------------------------------------------
@@ -366,7 +384,9 @@ def collect(config: Config, snapshot: datetime) -> dict:
     rows, stats = build_rows(records, config, snapshot, months)
 
     dry_run = "--dry-run" in sys.argv
-    written = 0 if dry_run else replace_periods(
+    incomplete = bool(stats["issues"]["skipped_total"])
+    # 本月缺行会影响最终月累计以及去年同期的统计截止日。
+    written = 0 if dry_run or incomplete else replace_periods(
         TABLE, COLUMNS, rows, config, "period_month",
         [row["period_month"] for row in rows],
         unique_key="period_month,dimension_type,dimension_name",
@@ -387,8 +407,11 @@ def collect(config: Config, snapshot: datetime) -> dict:
         "row_count": len(rows),
         "written": written,
         "dry_run": dry_run,
+        "incomplete": incomplete,
         "same_period_day": stats["same_period_day"],
         "skipped_months": stats["skipped_months"],
+        "skipped_rows": stats["issues"]["skipped_total"],
+        "skipped_detail": stats["issues"],
         "warnings": warnings,
         "months_detail": stats["detail"],
         "basis": "房晚/房费取房型分类统计的月累计 F_MNums/F_MRoomSalesum（余乐通月末重算，"

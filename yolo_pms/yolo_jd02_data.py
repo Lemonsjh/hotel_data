@@ -46,6 +46,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from yolo_common import (  # noqa: E402
     SOURCE_PLATFORM,
     Config,
+    RowIssues,
     YoloError,
     mysql_connection,
     query,
@@ -137,25 +138,40 @@ def build_rows(records: list[dict[str, str]], config: Config, snapshot: datetime
     with_card = with_phone = both_empty = 0
     no_count = 0
     off_window = 0
+    issues = RowIssues("客史")
 
     for record in records:
+        issues.seen()
         order_id = (record.get("order_id") or "").strip()
         guest_id = (record.get("guest_id") or "").strip()
+        label = f"{order_id or '(无单号)'} / {guest_id or '(无客人)'}"
         if not order_id or not guest_id:
-            raise YoloError("客史查询返回了空单号或空客人 ID。")
+            issues.skip("缺单号或客人 ID", label)
+            continue
 
         raw_date = (record.get("business_date") or "").strip()
         if not raw_date:
-            raise YoloError(f"客史订单 {order_id} 缺少离店营业日。")
-        business_day = date.fromisoformat(raw_date)
+            issues.skip("缺少离店营业日", label)
+            continue
+        try:
+            business_day = date.fromisoformat(raw_date)
+        except ValueError:
+            issues.skip("离店营业日格式非法", f"{label} → {raw_date!r}")
+            continue
         if business_day not in allowed:
             # 查询窗口按离店时间取，跨 05:00 边界的记录会落到窗口外的营业日
             off_window += 1
             continue
 
+        try:
+            room_price = to_decimal(record.get("room_price"), "房价")
+        except YoloError as exc:
+            issues.skip("数值非法", f"{label} → {exc}")
+            continue
         key = (order_id, guest_id)
         if key in seen:
-            raise YoloError(f"客史同一订单出现重复客人记录：{order_id} / {guest_id}")
+            issues.skip("同一订单重复客人记录", label)
+            continue
         seen.add(key)
 
         status = text_of(record.get("booking_status")) or ""
@@ -200,7 +216,7 @@ def build_rows(records: list[dict[str, str]], config: Config, snapshot: datetime
             # 源库明文，按业务要求原样落库，不脱敏
             "id_card_number": id_card,
             "customer_mobile": mobile,
-            "room_price": to_decimal(record.get("room_price"), "房价"),
+            "room_price": room_price,
             "arrival_time": to_datetime(record.get("arrival_time")),
             "departure_time": to_datetime(record.get("departure_time")),
             "checkin_type": text_of(record.get("booking_type")),
@@ -232,6 +248,8 @@ def build_rows(records: list[dict[str, str]], config: Config, snapshot: datetime
         "both_empty": both_empty,
         "missing_checkin_count": no_count,
         "skipped_off_window": off_window,
+        "issues": issues.summary(),
+        "issue_warnings": issues.warnings(),
     }
     return rows, stats
 
@@ -304,7 +322,10 @@ def collect(config: Config, snapshot: datetime) -> dict:
     rows, stats = build_rows(records, config, snapshot, days)
 
     dry_run = "--dry-run" in sys.argv
-    written = 0 if dry_run or not rows else sync_rows(rows, config, days)
+    incomplete = bool(stats["issues"]["skipped_total"])
+    written = 0 if dry_run or incomplete or not rows else sync_rows(rows, config, days)
+    for message in stats["issue_warnings"]:
+        print(f"WARN {message}")
 
     summary = {
         "report": "jd02",
@@ -317,6 +338,8 @@ def collect(config: Config, snapshot: datetime) -> dict:
         "source_rows": len(records),
         "written": written,
         "dry_run": dry_run,
+        "incomplete": incomplete,
+        "skipped_rows": stats["issues"]["skipped_total"],
         "business_date": days[-1].isoformat(),
         **stats,
     }
