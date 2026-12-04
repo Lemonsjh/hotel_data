@@ -66,10 +66,18 @@ def date_value(value: Any) -> date | None:
         return None
 
 
-def build_rows(payload: dict[str, Any], captured_at: datetime) -> tuple[list[Any], list[list[Any]]]:
+def build_rows(payload: Any, captured_at: datetime) -> tuple[list[Any], list[list[Any]]] | None:
+    if not isinstance(payload, dict):
+        raise RuntimeError("Ctrip PSI response is not a JSON object")
     if payload.get("code") != 0:
         raise RuntimeError(f"Ctrip PSI request failed: {payload.get('message') or 'invalid response'}")
-    data = payload.get("data") or {}
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        raise RuntimeError("Ctrip PSI response is missing its data object")
+    if data.get("showLackingDataTipSwitch") == "T" and all(
+        key in data and data[key] is None for key in ("psiScoreBo", "yestPsiScoreBo", "detailBo")
+    ):
+        return None
     summary = data.get("psiScoreBo") or {}
     detail = data.get("detailBo") or {}
     items = summary.get("basicScoreExtList") if isinstance(summary, dict) else None
@@ -107,7 +115,11 @@ def build_rows(payload: dict[str, Any], captured_at: datetime) -> tuple[list[Any
 def main() -> int:
     captured_at = datetime.now()
     with FlowBrowserClient() as client:
-        summary_row, metric_rows = build_rows(client.post_json(API_URL, {}), captured_at)
+        rows = build_rows(client.post_json(API_URL, {}), captured_at)
+    if rows is None:
+        print("携程 PSI 暂无评分，本轮跳过并保留旧数据")
+        return 0
+    summary_row, metric_rows = rows
     sync_metric_history_table(
         SUMMARY_TABLE, SUMMARY_HEADERS, [summary_row], {"hotel_id", "platform_scope", "business_date"}, 30
     )

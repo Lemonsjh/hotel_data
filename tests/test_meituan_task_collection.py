@@ -36,6 +36,51 @@ class _Response:
         return self.payload
 
 
+class MeituanReviewModalTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.capture = load_module("meituan_page_capture.py", "meituan_review_modal_test_target")
+
+    def setUp(self):
+        self.page = MagicMock(url="https://me.meituan.com/ebooking/merchant/comment-manage-react")
+        self.tab = self.page.get_by_text.return_value
+        self.mask = self.page.locator.return_value.last
+        self.mask.is_visible.return_value = True
+        self.dialog = self.page.locator.return_value.filter.return_value.last
+        self.dialog.inner_text.return_value = "评价页面更新提示"
+        self.close = MagicMock()
+        self.close.count.return_value = 1
+        self.dialog.locator.side_effect = [MagicMock(count=lambda: 0), self.close]
+
+    def test_closes_notice_then_clicks_dianping(self):
+        actions = MagicMock()
+        actions.attach_mock(self.close.click, "close")
+        actions.attach_mock(self.tab.click, "switch")
+        self.capture.open_dianping_review_tab(self.page)
+        self.assertEqual([item[0] for item in actions.mock_calls], ["close", "switch"])
+
+    def test_handles_notice_that_appears_during_click(self):
+        self.mask.is_visible.side_effect = [False, True]
+        self.tab.click.side_effect = [self.capture.PlaywrightTimeoutError("遮罩拦截"), None]
+        self.capture.open_dianping_review_tab(self.page)
+        self.close.click.assert_called_once()
+        self.assertEqual(self.tab.click.call_count, 2)
+
+    def test_leaves_security_dialog_for_manual_action(self):
+        self.dialog.inner_text.return_value = "请完成安全验证"
+        with self.assertRaisesRegex(RuntimeError, "弹窗需要人工处理"):
+            self.capture.open_dianping_review_tab(self.page)
+        self.close.click.assert_not_called()
+        self.tab.click.assert_not_called()
+
+    def test_missing_close_button_has_clear_error(self):
+        self.close.count.return_value = 0
+        self.dialog.get_by_role.return_value.count.return_value = 0
+        with self.assertRaisesRegex(RuntimeError, "未找到唯一的关闭按钮"):
+            self.capture.open_dianping_review_tab(self.page)
+        self.tab.click.assert_not_called()
+
+
 class MeituanTaskCollectionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

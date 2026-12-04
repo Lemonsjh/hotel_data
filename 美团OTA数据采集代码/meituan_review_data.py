@@ -16,7 +16,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from meituan_config import MEITUAN_EB_COOKIE, MEITUAN_ME_COOKIE, PARTNER_ID, POI_ID, USER_AGENT
-from meituan_page_capture import capture_page
+from meituan_page_capture import capture_page, open_dianping_review_tab
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ota_mysql_writer import OUTPUT_DIR, sync_table
@@ -426,7 +426,7 @@ def capture_review_scores():
         page.goto(COMMENT_PAGE_URL, wait_until="domcontentloaded", timeout=60000)
         for platform, label in (("1", "美团"), ("0", "大众点评")):
             if platform == "0":
-                page.get_by_text("点评评价", exact=True).click(timeout=45000)
+                open_dianping_review_tab(page)
             candidates = responses.setdefault(platform, {})
             for _ in range(90):
                 if candidates:

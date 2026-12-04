@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import json
 import hashlib
+import re
 import time
 from contextlib import contextmanager
 from http.cookies import SimpleCookie
@@ -10,7 +11,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
+
+from meituan_login_detection import check_main_login_url
 
 
 _LOCK_DEPTH = 0
@@ -144,6 +147,44 @@ def page_access_issue(page: Any) -> str:
         if marker in body:
             return marker
     return ""
+
+
+def open_dianping_review_tab(page: Any) -> None:
+    tab = page.get_by_text("点评评价", exact=True)
+    masks = page.locator(".mtd-prime-modal-mask:visible")
+    mask = masks.last
+    check_main_login_url(page.url)
+    for timeout in (5000, 40000):
+        if mask.is_visible():
+            break
+        try:
+            tab.click(timeout=timeout)
+            return
+        except PlaywrightTimeoutError:
+            check_main_login_url(page.url)
+            if timeout == 40000 and not mask.is_visible():
+                raise
+
+    dialog = page.locator(".mtd-prime-modal-wrapper").filter(has=masks).last
+    body = dialog.inner_text(timeout=2000)
+    if dialog.locator('iframe:visible, input[type="password"]:visible').count() or any(word in body for word in (
+        "登录", "验证", "滑块", "授权", "协议", "权限", "操作异常", "访问过于频繁",
+    )):
+        raise RuntimeError("美团评价页弹窗需要人工处理，请在 Edge 中查看弹窗提示")
+
+    close = dialog.locator(".mtd-prime-modal-close:visible, .mtd-prime-modal-close-btn:visible")
+    if close.count() == 0:
+        close = dialog.get_by_role("button", name=re.compile(r"^(关闭|我知道了|稍后再说|Close)$"))
+    if close.count() != 1:
+        raise RuntimeError("美团评价页弹窗挡住点评评价，未找到唯一的关闭按钮")
+    try:
+        close.click(timeout=3000)
+        tab.click(timeout=7000)
+    except PlaywrightTimeoutError:
+        check_main_login_url(page.url)
+        if mask.is_visible():
+            raise RuntimeError("美团评价页弹窗仍遮挡点评评价，请在 Edge 中查看弹窗提示") from None
+        raise
 
 
 @contextmanager
