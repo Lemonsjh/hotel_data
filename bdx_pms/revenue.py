@@ -27,22 +27,28 @@ def fetch_occupied(session, stay_date: date) -> list[dict]:
         "floorBuilding": "", "inclucdeRepair": "false", "inclucdeLock": "false", "PageSize": 100,
     }
     rows = []
-    total = None
+    total = page_count = None
     page = 1
     while True:
         result = request_json(session, "GET", "/Book/GetOccupyRooms", params={**params, "PageIndex": page})
-        if page == 1 and isinstance(result, dict):
-            total = result.get("total")
-        items = result.get("data") if isinstance(result, dict) else None
-        if (not isinstance(total, int) or total < 0 or not isinstance(items, list)
-                or result.get("pageNow") != page or result.get("total") != total
-                or len(rows) + len(items) > total):
-            raise ValueError("北斗星占用房分页响应不完整")
+        if not isinstance(result, dict):
+            raise ValueError(f"北斗星占用房分页响应不完整（第 {page} 页格式异常）")
+        reported_page, reported_pages, reported_total = (result.get(key) for key in ("pageNow", "pageCount", "total"))
+        items = result.get("data")
+        if (any(type(value) is not int for value in (reported_page, reported_pages, reported_total))
+                or not isinstance(items, list)):
+            raise ValueError(f"北斗星占用房分页响应不完整（第 {page} 页缺少有效页码、总数或明细）")
+        if page == 1:
+            total, page_count = reported_total, reported_pages
+        if (reported_page != page or reported_total != total or reported_pages != page_count
+                or total < 0 or not 0 <= page_count <= max(1, total) or (total > 0 and page_count == 0)
+                or len(rows) + len(items) > total or (page < page_count and not items)):
+            raise ValueError(f"北斗星占用房分页响应不完整（请求第 {page} 页，返回 {reported_page}/{reported_pages} 页，"
+                             f"声明 {reported_total} 条，本页 {len(items)} 条，已读取 {len(rows)} 条）")
         rows.extend(items)
-        if len(rows) == total:
+        # 平台分页总数可能大于明细行数，读完声明的页数后由调用方逐房型核对占用房数。
+        if page >= page_count:
             return rows
-        if not items:
-            raise ValueError("北斗星占用房分页响应不完整")
         page += 1
 
 

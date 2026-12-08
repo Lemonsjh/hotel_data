@@ -34,16 +34,70 @@ class BdxRevenueTests(unittest.TestCase):
             self.assertEqual(revenue.fetch_occupied(Mock(), date(2026, 12, 2)), [])
         request.assert_called_once()
 
-    def test_occupied_rooms_reject_wrong_page_or_changed_total(self):
+    def test_occupied_rooms_stop_at_declared_last_page_when_total_overcounts(self):
+        items = [{"RoomNo": str(number)} for number in range(1, 27)]
+        response = {"pageNow": 1, "pageCount": 1, "total": 27, "data": items}
+        with patch.object(revenue, "request_json", return_value=response) as request:
+            self.assertEqual(revenue.fetch_occupied(Mock(), date(2026, 12, 8)), items)
+        request.assert_called_once()
+
+    def test_occupied_rooms_accept_empty_last_page_but_reject_empty_intermediate_page(self):
+        today = date(2026, 12, 8)
+        items = [{"RoomNo": str(number)} for number in range(1, 27)]
+        first = {"pageNow": 1, "total": 27, "data": items}
+        empty = {"pageNow": 2, "total": 27, "data": []}
+        with patch.object(revenue, "request_json", side_effect=[
+            {**first, "pageCount": 2}, {**empty, "pageCount": 2},
+        ]) as request:
+            self.assertEqual(revenue.fetch_occupied(Mock(), today), items)
+        self.assertEqual(request.call_count, 2)
+        with (
+            patch.object(revenue, "request_json", side_effect=[
+                {**first, "pageCount": 3}, {**empty, "pageCount": 3},
+            ]),
+            self.assertRaisesRegex(ValueError, "占用房分页"),
+        ):
+            revenue.fetch_occupied(Mock(), today)
+
+    def test_occupied_rooms_reject_invalid_page_count(self):
+        today = date(2026, 12, 8)
+        for pages in (None, True, -1, 0):
+            with (
+                self.subTest(pages=pages),
+                patch.object(revenue, "request_json", return_value={
+                    "pageNow": 1, "pageCount": pages, "total": 1, "data": [{"RoomNo": "101"}],
+                }),
+                self.assertRaisesRegex(ValueError, "占用房分页"),
+            ):
+                revenue.fetch_occupied(Mock(), today)
+
+    def test_occupied_rooms_reject_wrong_page_or_changed_pagination_totals(self):
         first = {"pageNow": 1, "pageCount": 2, "total": 101, "data": [{"RoomNo": str(i)} for i in range(1, 101)]}
         second = {"pageNow": 2, "pageCount": 2, "total": 101, "data": [{"RoomNo": "101"}]}
-        for field, value in (("pageNow", 1), ("total", 102)):
+        for field, value in (("pageNow", 1), ("pageCount", 3), ("total", 102)):
             with (
                 self.subTest(field=field),
                 patch.object(revenue, "request_json", side_effect=[first, {**second, field: value}]),
                 self.assertRaisesRegex(ValueError, "占用房分页"),
             ):
                 revenue.fetch_occupied(Mock(), date(2026, 12, 2))
+
+    def test_occupied_rooms_with_inconsistent_room_type_counts_do_not_fetch_rent_reports(self):
+        rooms = [
+            {"pms_room_type_id": "01", "room_type_name": "标准房", "occupied_rooms": 1},
+            {"pms_room_type_id": "02", "room_type_name": "双床房", "occupied_rooms": 1},
+        ]
+        response = {
+            "pageNow": 1, "pageCount": 1, "total": 2,
+            "data": [{"RoomType": "01", "Status": 1, "RoomCount": 1, "RoomNo": "101"}],
+        }
+        with (
+            patch.object(revenue, "request_json", return_value=response),
+            patch.object(revenue, "fetch_rent_reports") as reports,
+            self.assertRaisesRegex(ValueError, "占用房明细与房态预测的房数不一致"),
+        ):
+            revenue.collect_room_revenue(Mock(), date(2026, 12, 8), rooms)
+        reports.assert_not_called()
 
     def test_in_house_and_pending_rates_must_reconcile_with_hotel_forecast(self):
         today = date(2026, 12, 2)
