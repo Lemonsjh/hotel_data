@@ -61,6 +61,14 @@ class BusinessMergeTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "日期不一致"):
             merge_jy01(left, right, "h1", "测试酒店", STAMP)
 
+    def test_daily_merge_retains_net_negative_room_revenue(self):
+        days = collection_dates(STAMP.date())
+        left = [jy01(day, 40, 10, "-8658.33", 10, 30) for day in days]
+        right = [jy01(day, 20, 5, "4376.39", 5, 15) for day in days]
+        row = merge_jy01(left, right, "h1", "测试酒店", STAMP)[0]
+        self.assertEqual(row["room_revenue"], Decimal("-4281.94"))
+        self.assertEqual(row["adr"], Decimal("-285.46"))
+
     def test_monthly_sums_only_shared_months_and_keeps_current_month(self):
         left = [month_row("2026-10", {"room_count": 100, "maintain_rooms": 10, "nights": 40, "revenue": "800"},
                           "h1", "测试酒店", STAMP),

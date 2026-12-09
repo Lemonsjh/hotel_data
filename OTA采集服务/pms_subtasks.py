@@ -43,7 +43,7 @@ def daily_state(api, platform, env):
     if platform in {"meituan_pms", "meituan_rezen"}:
         keys += ("MEITUAN_PMS_ORG_ID", "MEITUAN_PMS_TAKEOVER_DATE")
     if platform == "meituan_rezen":
-        keys += ("REZEN_BASE_URL", "REZEN_HOTEL_NAME")
+        keys += ("REZEN_BASE_URL", "REZEN_HOTEL_CODE")
     if platform == "yolo":
         keys += ("YOLO_SERVER", "YOLO_DATABASE")
     if platform == "bdx":
@@ -119,7 +119,7 @@ def run_pms_subtasks(specs, settings, status, result, python, base_dir, log_path
             child["return_code"] = completed.return_code
             if completed.return_code:
                 raise RuntimeError(api.first_error_line(completed.output_tail) or f"return_code={completed.return_code}")
-            if platform in {"yolo", "foxhis", "bdx"} and any(
+            if platform in {"yolo", "foxhis", "bdx", "meituan_rezen"} and any(
                 line.startswith("SKIP [") for line in completed.output_tail.splitlines()
             ):
                 child["status"] = "skipped"

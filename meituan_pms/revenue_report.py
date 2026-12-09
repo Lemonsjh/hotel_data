@@ -47,11 +47,11 @@ def needs_initial_backfill(hotel_id, connection=None):
             connection.close()
 
 
-def collection_windows(today, initial, takeover=None, *, monthly_refresh=False):
+def collection_windows(today, initial, takeover=None):
     latest = today - timedelta(days=1)
-    current = (latest.replace(day=1), latest)
     if not initial:
-        return _clamp([current if monthly_refresh else (latest, latest)], takeover)
+        return _clamp([(latest, latest)], takeover)
+    current = (latest.replace(day=1), latest)
     windows, end = [], today.replace(day=1) - timedelta(days=1)
     for _ in range(BACKFILL_MONTHS):
         start = end.replace(day=1)
@@ -151,13 +151,13 @@ def transform(response, org_id, start, end, snapshot, hotel_id, hotel_name):
     return rows
 
 
-def collect(cookie, hotel_id, hotel_name, org_id, *, initial, snapshot=None, session=None, clock=now_shanghai, wait=time.sleep, monthly_refresh=False):
+def collect(cookie, hotel_id, hotel_name, org_id, *, initial, snapshot=None, session=None, clock=now_shanghai, wait=time.sleep):
     if not hotel_id or not hotel_name:
         raise ValueError("请配置酒店 ID 和美团 PMS 酒店名称")
     if not cookie.strip() or "\r" in cookie or "\n" in cookie:
         raise ValueError("请先手动登录美团 PMS")
     snapshot = snapshot or clock()
-    windows = collection_windows(snapshot.date(), initial, takeover_date(), monthly_refresh=monthly_refresh)
+    windows = collection_windows(snapshot.date(), initial, takeover_date())
     bodies = [request_body(org_id, start, end) for start, end in windows]
     owns = session is None
     session = session or requests.Session()

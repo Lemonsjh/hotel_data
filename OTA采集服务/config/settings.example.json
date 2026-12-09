@@ -111,6 +111,7 @@
   "rezen": {
     "enabled": false,
     "hotel_name": "",
+    "hotel_code": "",
     "base_url": "https://one.rezen.tech",
     "session_token": "",
     "profile_dir": "",

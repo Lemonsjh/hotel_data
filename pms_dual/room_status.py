@@ -12,6 +12,7 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 from meituan_pms.collector import collect as collect_meituan
+from pms_dual.business import hotel_context
 from pms_dual.merge import SOURCE, aliases_from_rows, merge_rows
 from pms_dual.state import remember, remember_room_types
 from rezen_pms.collector import _tax, _view_days, collect as collect_rezen
@@ -20,15 +21,6 @@ from rezen_pms.storage import sync_mysql
 
 def now_shanghai():
     return datetime.now(timezone(timedelta(hours=8))).replace(tzinfo=None)
-
-
-def hotel_name(meituan_name: str, rezen_name: str) -> str:
-    left, right = meituan_name.strip(), rezen_name.strip()
-    if left and right and left != right:
-        raise ValueError("美团 PMS 与 Rezen 的酒店名称不一致，本轮不写入")
-    if not (left or right):
-        raise ValueError("请配置酒店名称")
-    return left or right
 
 
 def load_aliases(hotel_id: str) -> dict:
@@ -52,10 +44,7 @@ def load_aliases(hotel_id: str) -> dict:
 
 
 def run(clock=now_shanghai, aliases=None) -> dict[str, list]:
-    hotel_id = os.environ.get("HOTEL_ID", "").strip()
-    name = hotel_name(os.environ.get("MEITUAN_PMS_HOTEL_NAME", ""), os.environ.get("REZEN_HOTEL_NAME", ""))
-    if not hotel_id:
-        raise ValueError("请配置酒店 ID")
+    hotel_id, name = hotel_context()
     meituan = collect_meituan(os.environ.get("MEITUAN_PMS_COOKIE", ""), hotel_id, name, clock=clock)
     remember("meituan")
     rezen = collect_rezen(

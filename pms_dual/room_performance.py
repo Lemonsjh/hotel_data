@@ -280,11 +280,13 @@ def collect_meituan(cookie: str, hotel_id: str, hotel_name: str, org_id: str, sn
 
 def current_inventory(snapshot: datetime, hotel_id: str, hotel_name: str) -> list[dict]:
     from rezen_pms.client import fetch_room_chart
-    from rezen_pms.collector import _session
+    from rezen_pms.collector import verified_session
     from rezen_pms.transform import room_chart_rows
 
-    token, cookie = _session(os.environ.get("REZEN_SESSION", ""), os.environ.get("REZEN_PROFILE_DIR", "").strip())
-    available, chart = fetch_room_chart(os.environ.get("REZEN_BASE_URL", ""), token, cookie=cookie)
+    base_url = os.environ.get("REZEN_BASE_URL", "")
+    token, cookie = verified_session(base_url, os.environ.get("REZEN_SESSION", ""),
+                                    os.environ.get("REZEN_PROFILE_DIR", "").strip())
+    available, chart = fetch_room_chart(base_url, token, cookie=cookie)
     rows = room_chart_rows(available, chart, snapshot, hotel_id, hotel_name)
     return [{"room_type_name": row["room_type_name"], "room_type_code": row["pms_room_type_id"],
              "total_rooms": row["total_rooms"]} for row in rows]

@@ -1,6 +1,7 @@
 """把 Rezen 夜审房费明细收成房型间夜和房费。不保留客人字段。"""
 from __future__ import annotations
 
+from collections import Counter
 from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -131,7 +132,7 @@ def revenue_lines(rows: list, start: date, end: date) -> list[dict]:
             "account": account, "subject": subject, "code": trn, "amount": _amount(row.get("trnAmt")),
             "checkout": checkout.date() if checkout else None, "checkout_at": checkout,
             "checkin": _clock(row.get("arrivalTime")),
-            "rack_rate": _optional_amount(row.get("roomRate")),
+            "room_daily_price": _optional_amount(row.get("roomRate")),
             "price_type": _text(row.get("rateDrpt"), 100) or _text(row.get("rateCd"), 100),
             "operator_name": _text(row.get("operNm"), 100),
         })
@@ -174,8 +175,8 @@ def assigned_nights(lines: list[dict], day: date) -> dict[tuple[str, str, str], 
     return assigned
 
 
-def collapse_revenue(lines: list[dict]) -> list[dict]:
-    """同一单号、营业日、房号和科目的多行加总，房费不丢。"""
+def collapse_revenue(lines: list[dict], channel_orders: dict[str, str]) -> list[dict]:
+    """按内部账号加总房费和间夜，入库单号取渠道订单号。"""
     room_names: dict[tuple, str] = {}
     for line in lines:
         marker = (line["business"], line["room"])
@@ -190,19 +191,24 @@ def collapse_revenue(lines: list[dict]) -> list[dict]:
         for (account, room, subject), count in assigned_nights(
                 [line for line in lines if line["business"] == day], day).items():
             nights[(day, account, room, subject)] = count
+    order_keys = Counter((day, channel_orders.get(account, ""), room, subject)
+                         for day, account, room, subject in grouped)
     rows = []
     for (business, account, room, subject), bucket in grouped.items():
         names = {line["room_type_name"] for line in bucket}
         if len(names) != 1:
             raise ValueError("同一房号出现在两个房型，拒绝写入")
+        order_id = channel_orders.get(account, "")
+        payment_id = f"rz:{account}" if not order_id or order_keys[business, order_id, room, subject] > 1 else ""
         rows.append({
-            "business_date": business, "order_id": account, "room_no": room, "charge_subject": subject,
+            "business_date": business, "order_id": order_id, "source_payment_id": payment_id,
+            "room_no": room, "charge_subject": subject,
             "room_type_name": next(iter(names)), "guest_name": None, "customer_source": None,
             "checkin_time": _shared(line["checkin"] for line in bucket),
             "checkout_time": _shared(line["checkout_at"] for line in bucket),
-            "rack_rate": _shared(line["rack_rate"] for line in bucket),
+            "rack_rate": None,
             "price_type": _shared(line["price_type"] for line in bucket),
-            "room_daily_price": None, "stay_type": None,
+            "room_daily_price": _shared(line["room_daily_price"] for line in bucket), "stay_type": None,
             "room_nights": nights.get((business, account, room, subject), Decimal(0)),
             "room_fee": sum((line["amount"] for line in bucket), Decimal(0)),
             "operator_name": _shared(line["operator_name"] for line in bucket),

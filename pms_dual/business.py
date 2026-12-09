@@ -8,6 +8,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from meituan_pms.booking_report import collection_window
 from meituan_pms.daily_report import RECENT_DAYS, collection_dates as daily_dates, ratio
 from meituan_pms.performance_report import CATEGORY, CORE_METRICS, collection_dates as performance_dates
+from meituan_pms.takeover import takeover_date
 from pms_dual.merge import SOURCE
 
 
@@ -61,20 +62,30 @@ FOUR = Decimal("0.0001")
 
 
 def hotel_context() -> tuple[str, str]:
-    from pms_dual.room_status import hotel_name
+    from meituan_pms.manual_login import read_hotel_identity
 
     hotel_id = os.environ.get("HOTEL_ID", "").strip()
-    name = hotel_name(os.environ.get("MEITUAN_PMS_HOTEL_NAME", ""), os.environ.get("REZEN_HOTEL_NAME", ""))
     if not hotel_id:
         raise ValueError("请配置酒店 ID")
+    org_id = os.environ.get("MEITUAN_PMS_ORG_ID", "").strip()
+    if not org_id:
+        raise ValueError("请登录美团 PMS 并核对报表机构 ID")
+    if not os.environ.get("REZEN_HOTEL_CODE", "").strip():
+        raise ValueError("请在配置页检查 Rezen 连接并绑定酒店编号")
+    identity = read_hotel_identity(os.environ.get("MEITUAN_PMS_COOKIE", ""))
+    if identity["org_id"] != org_id:
+        raise ValueError("美团 PMS 当前登录的机构 ID 与配置不符，本轮不写入")
+    name = identity["hotel_name"] or os.environ.get("MEITUAN_PMS_HOTEL_NAME", "").strip()
+    if not name:
+        raise ValueError("请在配置页识别或填写酒店名称")
     return hotel_id, name
 
 
-def _decimal(value) -> Decimal:
+def _decimal(value, *, allow_negative: bool = False) -> Decimal:
     if isinstance(value, bool) or value is None:
         raise ValueError("汇总数值无效，拒绝写入")
     number = Decimal(str(value))
-    if not number.is_finite() or number < 0:
+    if not number.is_finite() or (number < 0 and not allow_negative):
         raise ValueError("汇总数值无效，拒绝写入")
     return number
 
@@ -157,7 +168,8 @@ def merge_jy01(left: list[dict], right: list[dict], hotel_id: str, hotel_name: s
         other = right_by_day[row["business_date"]]
         room_count = _whole(row["room_count"], "总房") + _whole(other["room_count"], "总房")
         nights = _decimal(row["room_nights"]) + _decimal(other["room_nights"])
-        revenue = (_decimal(row["room_revenue"]) + _decimal(other["room_revenue"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        revenue = (_decimal(row["room_revenue"], allow_negative=True)
+                   + _decimal(other["room_revenue"], allow_negative=True)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         sold = _whole(row["sold_rooms"], "已售房") + _whole(other["sold_rooms"], "已售房")
         remaining = _whole(row["remaining_rooms"], "可售房") + _whole(other["remaining_rooms"], "可售房")
         merged.append({
@@ -289,11 +301,15 @@ def performance_history_start(months: dict[str, dict], start: date, end: date) -
     return end + timedelta(days=1)
 
 
+def performance_target_dates(today: date) -> list[date]:
+    return performance_dates(today, takeover_date())
+
+
 def performance_from_daily(days: dict[date, dict], hotel_id: str, hotel_name: str, snapshot: datetime,
                            zero_before: date | None = None) -> list[dict]:
     blank = {"nights": 0, "revenue": 0, "rentable": 0, "room_count": 0}
     rows = []
-    for business_date in performance_dates(snapshot.date()):
+    for business_date in performance_target_dates(snapshot.date()):
         if business_date not in days and not (zero_before is not None and business_date < zero_before):
             raise ValueError("Rezen 经营业绩缺少营业日，本轮不写入")
 
@@ -341,7 +357,7 @@ def merge_jl02(left: list[dict], right: list[dict], hotel_id: str, hotel_name: s
     if not left or not right:
         raise ValueError("有一侧没有经营业绩，本轮不写入")
     _same_hotel([*left, *right], hotel_id)
-    expected = set(performance_dates(snapshot.date()))
+    expected = set(performance_target_dates(snapshot.date()))
     one, other = _grouped_metrics(left), _grouped_metrics(right)
     if set(one) != expected or set(other) != expected:
         raise ValueError("两侧经营业绩日期不一致，本轮不写入")
@@ -369,9 +385,9 @@ def _text(value, limit: int, label: str):
     return text
 
 
-def _order_id(value) -> str:
+def _order_id(value, *, allow_empty: bool = False) -> str:
     raw = str(value or "").strip()
-    if not raw:
+    if not raw and not allow_empty:
         raise ValueError("单号为空，拒绝写入")
     if len(raw) > 100:
         raise ValueError("单号超过字段长度，拒绝写入")
@@ -382,9 +398,10 @@ def stamp_orders(rows: list[dict], hotel_id: str, hotel_name: str, snapshot: dat
                  columns: tuple[str, ...], mapping_platform: str) -> list[dict]:
     seen = set()
     output = []
+    is_rezen_fee = mapping_platform == "pms_rezen" and "source_payment_id" in columns
     for row in rows:
         item = {key: row.get(key) for key in columns if key != "room_type_id"}
-        item["order_id"] = _order_id(row.get("order_id"))
+        item["order_id"] = _order_id(row.get("order_id"), allow_empty=is_rezen_fee)
         if "source_payment_id" in columns:
             item["source_payment_id"] = str(item.get("source_payment_id") or "")
         # 单号相同可以是不同房间、不同客人或两侧各自的订单，只拒绝整行完全一样的记录。

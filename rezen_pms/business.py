@@ -5,19 +5,20 @@ import os
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from rezen_pms.collector import _session
-from rezen_pms.client import post_json
+from rezen_pms.collector import verified_session
+from rezen_pms.client import ACCOUNTS_PATH, post_json
 
 
 DAILY_PATH = "/hotel_api/hotel/stat/getComprehensiveAnalysisStatList"
 FEE_PATH = "/hotel_api/hotel/cashier/getTrnTypDayRevn"
-ACCOUNTS_PATH = "/hotel_api/hotel/rsvaccount/queryRsvAccountList"
 CHUNK_DAYS = 30
 
 
 def _post(path: str, payload: dict) -> dict:
-    token, cookie = _session(os.environ.get("REZEN_SESSION", ""), os.environ.get("REZEN_PROFILE_DIR", "").strip())
-    data = post_json(os.environ.get("REZEN_BASE_URL", ""), token, path, payload, timeout=40, cookie=cookie)
+    base_url = os.environ.get("REZEN_BASE_URL", "")
+    token, cookie = verified_session(base_url, os.environ.get("REZEN_SESSION", ""),
+                                    os.environ.get("REZEN_PROFILE_DIR", "").strip())
+    data = post_json(base_url, token, path, payload, timeout=40, cookie=cookie)
     body = data.get("body")
     if not isinstance(body, dict):
         raise RuntimeError("Rezen 接口没有返回数据，本轮不写入")
@@ -156,6 +157,27 @@ def fetch_room_fee_lines(start: date, end: date) -> list[dict]:
     if end < start:
         raise ValueError("Rezen 房费日期无效，拒绝写入")
     return revenue_lines(_fee_payload(start, end), start, end)
+
+
+def fetch_channel_order_ids(accounts: set[str]) -> dict[str, str]:
+    """按房费明细中的账号批量查询 OTA 单号。没有唯一渠道号的账号留空。"""
+    ordered = sorted(accounts)
+    found: dict[str, str] = {}
+    ambiguous: set[str] = set()
+    for offset in range(0, len(ordered), 100):
+        batch = ordered[offset:offset + 100]
+        for item in _records({"page": False, "acctNumList": batch}):
+            account = str(item.get("acctNum") or "").strip()
+            if account not in batch:
+                raise RuntimeError("Rezen 账户查询返回了未请求的账号，本轮不写入")
+            order = str(item.get("otaNum") or "").strip()
+            if order in {"", "0", "-", "--"}:
+                continue
+            if found.setdefault(account, order) != order:
+                ambiguous.add(account)
+    for account in ambiguous:
+        del found[account]
+    return found
 
 
 def fetch_reservations(start: date, end: date) -> list[dict]:

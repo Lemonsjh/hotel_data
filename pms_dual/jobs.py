@@ -9,14 +9,15 @@ from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[1] / "OTA采集服务")]
 
-from meituan_pms.booking_report import collection_window, collect as collect_bookings
+from meituan_pms.booking_report import booking_windows, collect as collect_bookings, initial_marker
 from meituan_pms.daily_report import collect as collect_daily, collection_dates as daily_dates
 from meituan_pms.guest_report import collect as collect_guests
 from meituan_pms.monthly_report import collect as collect_monthly
-from meituan_pms.performance_report import collect as collect_performance, collection_dates as performance_dates
+from meituan_pms.performance_report import collect as collect_performance
 from pms_dual.business import (
     JD01_COLUMNS, JD02_COLUMNS, RS01_COLUMNS, daily_row, departure_day, hotel_context, merge_jl02, merge_jy01,
-    merge_jy03, month_row, performance_from_daily, performance_history_start, separate_matching_fees,
+    merge_jy03, month_row, performance_from_daily, performance_history_start, performance_target_dates,
+    separate_matching_fees,
     stamp_orders, rezen_booking_row, rezen_guest_row,
 )
 from pms_dual.classification import collect_meituan as collect_classification
@@ -81,15 +82,20 @@ def run_monthly(clock=now_shanghai, initial: bool | None = None) -> list[dict]:
 
 
 def run_performance(clock=now_shanghai) -> list[dict]:
-    hotel_id, name = hotel_context()
     snapshot = clock()
+    dates = performance_target_dates(snapshot.date())
+    if not dates:
+        return []
+    hotel_id, name = hotel_context()
     cookie, hotel_id, org_id = _ids(hotel_id, name)
     meituan = collect_performance(cookie, hotel_id, name, org_id, clock=_clock(snapshot))
     remember("meituan", "jl02")
-    dates = performance_dates(snapshot.date())
-    end = snapshot.date() - timedelta(days=1)
+    end = max(dates)
     origin = date(min(dates).year, 1, 1)
-    history = performance_history_start(fetch_months(origin, snapshot.date()), origin, end)
+    months = fetch_months(origin, snapshot.date())
+    # Rezen 请求截止日必须在当前月，月初可能多返回当前月。
+    history = performance_history_start({month: item for month, item in months.items()
+                                         if month <= end.strftime("%Y-%m")}, origin, end)
     stats = fetch_daily(history, end) if history <= end else {}
     rezen = performance_from_daily(stats, hotel_id, name, snapshot, zero_before=history)
     remember("rezen", "jl02")
@@ -147,19 +153,27 @@ def run_revenue(clock=now_shanghai, initial: bool | None = None) -> tuple[list[d
     return rows, snapshot, initial
 
 
-def run_bookings(clock=now_shanghai) -> tuple[list[dict], object]:
+def run_bookings(clock=now_shanghai):
     hotel_id, name = hotel_context()
     snapshot = clock()
     cookie, hotel_id, org_id = _ids(hotel_id, name)
-    meituan, _stamp = collect_bookings(cookie, hotel_id, name, org_id, clock=_clock(snapshot))
+    source_ids = (os.getenv("REZEN_BASE_URL", ""), os.getenv("REZEN_HOTEL_CODE", ""))
+    marker = initial_marker(hotel_id, org_id, provider="pms_dual", source_ids=source_ids)
+    initial = not marker.is_file()
+    windows = booking_windows(snapshot.date(), initial)
+    meituan, _stamp = collect_bookings(cookie, hotel_id, name, org_id, snapshot=snapshot, clock=clock, windows=windows)
     remember("meituan", "jd01")
-    start, end = collection_window(snapshot.date())
-    rezen = [rezen_booking_row(account, hotel_id, name, snapshot, start, end) for account in fetch_reservations(start, end)]
+    rezen = []
+    for start, end in windows:
+        rezen.extend(rezen_booking_row(account, hotel_id, name, snapshot, start, end)
+                     for account in fetch_reservations(start, end))
+    if clock().date() != snapshot.date():
+        raise ValueError("JD01 采集跨日，本轮不写入")
     remember("rezen", "jd01")
     rows = _combine(
         stamp_orders(meituan, hotel_id, name, snapshot, JD01_COLUMNS, "pms_meituan"),
         stamp_orders(rezen, hotel_id, name, snapshot, JD01_COLUMNS, "pms_rezen"))
-    return rows, snapshot
+    return rows, snapshot, (windows[0][0], windows[-1][1]), marker if initial else None
 
 
 def run_guests(clock=now_shanghai) -> tuple[list[dict], object]:
@@ -177,13 +191,16 @@ def run_guests(clock=now_shanghai) -> tuple[list[dict], object]:
     return rows, snapshot
 
 
-def _run(argv, collect, write, title) -> int:
+def _run(argv, collect, write, title, *, empty_message=None) -> int:
     parser = argparse.ArgumentParser(description=title)
     parser.add_argument("--dry-run", action="store_true", help="只查询并合并，不写入 MySQL")
     args = parser.parse_args(argv)
     try:
         result = collect(args.dry_run)
         rows = result[0] if isinstance(result, tuple) else result
+        if empty_message and not rows:
+            print(empty_message)
+            return 0
         if not args.dry_run:
             write(result if isinstance(result, tuple) else rows)
         print(f"{title}{'校验' if args.dry_run else '入库'}完成：{len(rows)} 行")
@@ -207,7 +224,8 @@ def main_monthly(argv=None):
 
 
 def main_performance(argv=None):
-    return _run(argv, lambda _dry: run_performance(), write_jl02, "美团+Rezen 经营业绩")
+    return _run(argv, lambda _dry: run_performance(), write_jl02, "美团+Rezen 经营业绩",
+                empty_message="SKIP [jl02] 接管日及之后暂无目标营业日。")
 
 
 def main_room_performance(argv=None):
@@ -231,8 +249,11 @@ def main_revenue(argv=None):
 
 def main_bookings(argv=None):
     def write(result):
-        rows, snapshot = result
-        write_jd01(rows, snapshot)
+        rows, snapshot, window, marker = result
+        write_jd01(rows, snapshot, window)
+        if marker is not None:
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.touch()
     return _run(argv, lambda _dry: run_bookings(), write, "美团+Rezen 预订明细")
 
 

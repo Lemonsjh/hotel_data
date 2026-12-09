@@ -4,9 +4,11 @@ from decimal import Decimal
 import unittest
 from unittest.mock import patch
 
-from pms_dual.business import JL11_COLUMNS, RS01_COLUMNS, SOURCE
+from pms_dual.business import JL11_COLUMNS, RS01_COLUMNS, SOURCE, stamp_orders
 from pms_dual.classification import merge_jl11, rezen_room_totals
+from pms_dual.revenue import collect_meituan, collect_rezen
 from pms_dual.store import PREVIOUS_MEITUAN, TABLES, create_statement, previous_meituan_rows, write_rs01
+from rezen_pms.business import fetch_channel_order_ids
 from rezen_pms.room_fee import assigned_nights, collapse_revenue, nights_by_room_type, revenue_lines
 
 
@@ -53,10 +55,14 @@ class RevenueLineTests(unittest.TestCase):
         self.assertTrue(all("guestName" not in line and "trnId" not in line for line in lines))
         self.assertEqual(sum(assigned_nights(lines, DAY).values(), Decimal(0)),
                          sum(nights_by_room_type(lines, DAY).values(), Decimal(0)))
-        rows = collapse_revenue(lines)
+        rows = collapse_revenue(lines, {"9": "001234"})
         by_subject = {row["charge_subject"]: row for row in rows}
+        self.assertEqual(by_subject["房费"]["order_id"], "001234")
+        self.assertEqual(by_subject["房费"]["source_payment_id"], "")
         self.assertEqual(by_subject["房费"]["room_fee"], Decimal("150.00"))
         self.assertEqual(by_subject["房费"]["room_nights"], Decimal(1))
+        self.assertEqual(by_subject["房费"]["room_daily_price"], Decimal("260.00"))
+        self.assertIsNone(by_subject["房费"]["rack_rate"])
         self.assertEqual(by_subject["房费-调整"]["room_fee"], Decimal("-20.00"))
         self.assertEqual(by_subject["房费-调整"]["room_nights"], Decimal(0))
         self.assertIsNone(by_subject["房费"]["guest_name"])
@@ -68,9 +74,27 @@ class RevenueLineTests(unittest.TestCase):
             parsed(acctNum="b", trnAmt="100.00", trnId="T1"),
             parsed(acctNum="a", rmNum="101", trnAmt="100.00", trnId="T2"),
         ]
-        rows = {row["order_id"]: row for row in collapse_revenue(lines)}
+        rows = {row["order_id"]: row for row in collapse_revenue(lines, {"a": "a", "b": "b"})}
         self.assertEqual(rows["a"]["room_nights"] + rows["b"]["room_nights"], Decimal(1))
         self.assertEqual(rows["a"]["room_fee"] + rows["b"]["room_fee"], Decimal("200.00"))
+
+    def test_multiple_accounts_with_same_or_missing_channel_id_keep_their_fees(self):
+        lines = [parsed(acctNum=account) for account in ("a", "b", "c", "d")]
+        rows = stamp_orders(collapse_revenue(lines, {"c": "456", "d": "456"}),
+                            "h1", "测试酒店", STAMP, RS01_COLUMNS, "pms_rezen")
+        self.assertEqual([(row["order_id"], row["source_payment_id"]) for row in rows],
+                         [("", "rz:a"), ("", "rz:b"), ("456", "rz:c"), ("456", "rz:d")])
+        self.assertEqual(sum(row["room_fee"] for row in rows), Decimal("400.00"))
+
+    def test_channel_lookup_uses_only_unique_ota_numbers(self):
+        records = [
+            {"acctNum": "a", "otaNum": "001234"}, {"acctNum": "a", "otaNum": " "},
+            {"acctNum": "b", "otaNum": "456"}, {"acctNum": "b", "otaNum": "789"},
+            {"acctNum": "c", "otaNum": "-"},
+        ]
+        with patch("rezen_pms.business._records", return_value=records) as fetch:
+            self.assertEqual(fetch_channel_order_ids({"a", "b", "c", "d"}), {"a": "001234"})
+        fetch.assert_called_once_with({"page": False, "acctNumList": ["a", "b", "c", "d"]})
 
     def test_blank_checkout_does_not_echo_the_guest(self):
         with self.assertRaisesRegex(ValueError, "离店日期") as caught:
@@ -196,6 +220,44 @@ class Connection:
 
 
 class RevenueSwitchTests(unittest.TestCase):
+    def test_rezen_routine_reads_only_yesterday(self):
+        snapshot = datetime(2026, 12, 1, 8)
+        yesterday = date(2026, 11, 30)
+        daily = {yesterday: {"revenue": Decimal(0), "nights": Decimal(0)}}
+        with patch("pms_dual.revenue.takeover_date", return_value=None), \
+             patch("rezen_pms.business.fetch_daily", return_value=daily) as fetch_daily, \
+             patch("rezen_pms.business.fetch_months") as fetch_months, \
+             patch("rezen_pms.business.fetch_room_fee_lines", return_value=[]) as fetch_fees:
+            self.assertEqual(collect_rezen(snapshot, initial=False), [])
+        fetch_daily.assert_called_once_with(yesterday, yesterday)
+        fetch_fees.assert_called_once_with(yesterday, yesterday)
+        fetch_months.assert_not_called()
+
+    def test_meituan_empty_detail_requires_zero_revenue_in_daily_report(self):
+        with patch("pms_dual.revenue.takeover_date", return_value=None), \
+             patch("pms_dual.revenue.collect_revenue", return_value=[]), \
+             patch("pms_dual.revenue.collect_daily") as fetch_daily:
+            fetch_daily.return_value = [{"room_count": 50, "room_revenue": Decimal(100)}]
+            with self.assertRaisesRegex(ValueError, "房费与经营日报未对上"):
+                collect_meituan("cookie", "h1", "测试酒店", "1", STAMP, initial=False)
+            fetch_daily.return_value[0]["room_revenue"] = Decimal(0)
+            self.assertEqual(collect_meituan("cookie", "h1", "测试酒店", "1", STAMP, initial=False), [])
+        self.assertEqual(fetch_daily.call_args.kwargs["dates"], [DAY])
+
+    def test_a_side_failure_does_not_write_and_the_next_attempt_can_succeed(self):
+        from pms_dual.jobs import main_revenue
+
+        with patch("pms_dual.jobs.hotel_context", return_value=("h1", "测试酒店")), \
+             patch("pms_dual.jobs.needs_revenue_backfill", return_value=False), \
+             patch("pms_dual.jobs.collect_revenue", return_value=[fee_row(STAMP)]) as meituan, \
+             patch("pms_dual.jobs.collect_rezen_revenue", side_effect=[ValueError("对账失败"), []]), \
+             patch("pms_dual.jobs.remember"), patch("pms_dual.jobs.write_rs01") as write:
+            self.assertEqual(main_revenue([]), 1)
+            write.assert_not_called()
+            self.assertEqual(main_revenue([]), 0)
+            write.assert_called_once()
+        self.assertEqual(meituan.call_count, 2)
+
     def test_previous_meituan_is_the_only_source_that_can_be_replaced(self):
         self.assertTrue(previous_meituan_rows(
             [(PREVIOUS_MEITUAN, STAMP)], STAMP, other_message="其他", newer_message="更新"))
@@ -221,9 +283,35 @@ class RevenueSwitchTests(unittest.TestCase):
             params for sql, params in cursor.statements
             if sql.startswith("DELETE") and params and params[1] == PREVIOUS_MEITUAN
         ]
-        self.assertEqual(replaced, [("h1", PREVIOUS_MEITUAN, date(2026, 11, 1), DAY)])
+        self.assertEqual(replaced, [("h1", PREVIOUS_MEITUAN, DAY, DAY)])
         self.assertFalse(connection.rolled_back)
         self.assertGreaterEqual(connection.committed, 1)
+
+    def test_rezen_blank_channel_orders_replace_the_collected_day(self):
+        cursor = Cursor([{"source_platform": SOURCE, "snapshot_time": STAMP}])
+        connection = Connection(cursor)
+        row = fee_row(STAMP) | {"order_id": "", "source_payment_id": "rz:9", "mapping_platform": "pms_rezen"}
+        with patch("pms_dual.store.ensure_table"), patch("pms_dual.store._cleanup"):
+            write_rs01([row], STAMP, initial=False, connection=connection)
+        deletes = [(sql, params) for sql, params in cursor.statements if sql.startswith("DELETE")]
+        self.assertEqual(len(deletes), 1)
+        self.assertIn("business_date IN", deletes[0][0])
+        self.assertEqual(deletes[0][1], ("h1", SOURCE, DAY))
+        self.assertEqual(connection.committed, 1)
+
+    def test_revenue_cannot_replace_days_before_takeover(self):
+        connection = Connection(Cursor([]))
+        with patch.dict("os.environ", {"MEITUAN_PMS_TAKEOVER_DATE": NEXT.isoformat()}), \
+             self.assertRaisesRegex(ValueError, "日期范围不一致"):
+            write_rs01([fee_row(STAMP)], STAMP, initial=False, connection=connection)
+        self.assertEqual(cursor_statements(connection), [])
+
+    def test_daily_revenue_cannot_replace_an_earlier_business_day(self):
+        connection = Connection(Cursor([]))
+        earlier = fee_row(STAMP) | {"business_date": DAY - timedelta(days=1)}
+        with self.assertRaisesRegex(ValueError, "日期范围不一致"):
+            write_rs01([earlier], STAMP, initial=False, connection=connection)
+        self.assertEqual(cursor_statements(connection), [])
 
     def test_another_pms_still_blocks_the_revenue_window(self):
         cursor = Cursor([{"source_platform": "PMS（宝寓）", "snapshot_time": STAMP}])

@@ -11,6 +11,8 @@ FORECAST_PATH = "/hotel_api/hotel/rsvaccount/querySalesForecastData"
 MERGE_PATH = "/hotel_api/merge/merge"
 CHART_DATA = "/hotel_api/room/getRoomChartData"
 CHART_AVAILABLE = "/hotel_api/room/queryRoomChartAvailable"
+ACCOUNTS_PATH = "/hotel_api/hotel/rsvaccount/queryRsvAccountList"
+HOTEL_INFO_PATH = "/hotel_api/master/getHotelBusinessInfosByHotelUnitCds"
 
 
 def origin_of(base_url: str) -> str:
@@ -52,6 +54,42 @@ def _part(merged: dict, path: str) -> dict:
     if not isinstance(part, dict) or part.get("retcode") != 0 or not isinstance(part.get("body"), dict):
         raise RuntimeError("Rezen 房态接口业务状态异常，请检查登录状态")
     return part["body"]
+
+
+def fetch_hotel_code(base_url: str, session_token: str, *, cookie: str = "") -> str:
+    """从当前会话的一条账户记录读出酒店代码。"""
+    response = post_json(base_url, session_token, ACCOUNTS_PATH, {
+        "page": True, "pageSize": 1, "pageNum": 1,
+        "rsvAcctStusList": ["I", "O", "R"], "pseudoFlgList": ["NML"],
+    }, timeout=8, cookie=cookie)
+    body = response.get("body")
+    listing = body.get("rsvAccountInfoList") if isinstance(body, dict) else None
+    rows = listing.get("records") if isinstance(listing, dict) else None
+    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+        return ""
+    return str(rows[0].get("htlCd") or "").strip()
+
+
+def fetch_hotel_identity(base_url: str, session_token: str, *, cookie: str = "") -> tuple[str, str]:
+    """读取当前酒店的代码，并按该代码获取官方名称。"""
+    code = fetch_hotel_code(base_url, session_token, cookie=cookie)
+    if not code:
+        return "", ""
+    try:
+        response = post_json(base_url, session_token, HOTEL_INFO_PATH, {"hotelUnitCds": [code]},
+                             timeout=8, cookie=cookie)
+    except RuntimeError:
+        return code, ""
+    body = response.get("body")
+    hotel = body.get(code) if isinstance(body, dict) else None
+    if not isinstance(hotel, dict) or str(hotel.get("hotelCode") or "").strip() != code:
+        return code, ""
+    name = hotel.get("hotelName")
+    return code, name.strip() if isinstance(name, str) else ""
+
+
+def fetch_hotel_name(base_url: str, session_token: str, *, cookie: str = "") -> str:
+    return fetch_hotel_identity(base_url, session_token, cookie=cookie)[1]
 
 
 def fetch_room_chart(base_url: str, session_token: str, timeout: int = 30, cookie: str = "") -> tuple[dict, dict]:

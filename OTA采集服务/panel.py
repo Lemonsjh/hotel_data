@@ -327,12 +327,24 @@ def config_section(settings: dict[str, Any], section: dict[str, Any]) -> str:
             "</div>"
         )
     elif section_key == "rezen":
+        from rezen_pms.connection import read_status
+
         actions = (
             "<div class='config-actions'>"
             "<button type='submit' class='compact' formaction='/rezen-connection'>检查连接</button>"
             "</div>"
         )
-        login_html = rezen_connection_html()
+        status = read_status()
+        login_html = rezen_connection_html(status)
+        code = str(get_path(settings, "rezen.hotel_code") or "").strip()
+        checked_name = ""
+        if code and status.get("status") == "success" and str(status.get("hotel_code") or "") == code:
+            checked_name = str(status.get("hotel_name") or "").strip()
+        hidden = "" if runner.active_pms_provider(settings) == "meituan_rezen" else " hidden"
+        regular.insert(0, f"<div class='field' data-rezen-verified-name{hidden}>"
+                       "<label for='rezen-verified-hotel'>Rezen One 酒店名称</label>"
+                       f"<input id='rezen-verified-hotel' value='{esc(checked_name)}' "
+                       "placeholder='检查连接后显示' readonly></div>")
     elif section_key == "huiyun":
         actions = ("<div class='config-actions'><button type='submit' class='compact' "
                    "formaction='/huiyun-login'>打开采集客户端</button></div>")
@@ -393,9 +405,7 @@ def config_section(settings: dict[str, Any], section: dict[str, Any]) -> str:
     """
 
 
-def rezen_connection_html() -> str:
-    from rezen_pms.connection import read_status
-    status = read_status()
+def rezen_connection_html(status: dict[str, Any]) -> str:
     state = str(status.get("status") or "never")
     state_class = {"success": "good", "failed": "danger"}.get(state, "idle")
     checked = str(status.get("checked_at") or "")
@@ -542,6 +552,14 @@ function selectPmsProvider(provider) {{
     const keep = show && !selectorShown;
     selector.hidden = !keep;
     if (keep) selectorShown = true;
+  }}
+  const rezenName = document.querySelector('input[name="rezen.hotel_name"]');
+  const verifiedRezenName = document.querySelector('[data-rezen-verified-name]');
+  const combined = provider === 'meituan_rezen';
+  if (verifiedRezenName) verifiedRezenName.hidden = !combined;
+  if (rezenName) {{
+    rezenName.closest('.field').hidden = combined;
+    rezenName.disabled = combined;
   }}
 }}
 for (const select of document.querySelectorAll('select[name="pms_provider"]')) {{
@@ -749,12 +767,28 @@ def rezen_connection():
     if error:
         return redirect(url_for("config_page", error=error))
     runner.save_json(runner.CONFIG_PATH, settings)
-    from rezen_pms.connection import run_check
+    from rezen_pms.connection import apply_hotel_identity, run_check
     result = run_check(settings)
     message = str(result.get("message") or "Rezen 连接检查没有返回结果")
-    if result.get("status") == "success":
-        return redirect(url_for("config_page", notice=message))
-    return redirect(url_for("config_page", error=message))
+    if result.get("status") != "success":
+        return redirect(url_for("config_page", error=message))
+    if checked_name := str(result.get("hotel_name") or "").strip():
+        message += f"。Rezen 登录酒店「{checked_name}」"
+    if result.get("hotel_code"):
+        with runner.config_transaction.transaction(runner.CONFIG_PATH):
+            current = runner.load_settings()
+            provider = runner.active_pms_provider(current)
+            if (provider in {"rezen", "meituan_rezen"} and provider == runner.active_pms_provider(settings)
+                    and runner.internal_hotel_id(current) == runner.internal_hotel_id(settings)
+                    and current.get("rezen") == settings.get("rezen")):
+                try:
+                    changed = apply_hotel_identity(current, result, dual=provider == "meituan_rezen")
+                except ValueError as exc:
+                    return redirect(url_for("config_page", error=str(exc)))
+                if changed:
+                    runner.save_json(runner.CONFIG_PATH, current)
+                    message += "。已更新酒店编号" if provider == "meituan_rezen" else "。已更新酒店信息"
+    return redirect(url_for("config_page", notice=message))
 
 
 @app.post("/detect-foxhis")

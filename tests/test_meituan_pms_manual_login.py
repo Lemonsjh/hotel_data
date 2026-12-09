@@ -78,6 +78,39 @@ class MeituanPmsManualLoginTests(unittest.TestCase):
         context.request.get.assert_called_once_with(manual_login.HOTEL_INFO_URL, headers={"Cookie": "verified-cookie"},
                                                    timeout=15000, max_redirects=0)
 
+    def test_collection_identity_uses_given_cookie_and_does_not_follow_redirects(self):
+        reply = identity_response()
+        reply.status_code = 200
+        with patch.object(manual_login.requests, "get", return_value=reply) as get:
+            self.assertEqual(manual_login.read_hotel_identity("session=private"),
+                             {"hotel_name": "新登录酒店", "org_id": "987654"})
+            get.assert_called_once_with(manual_login.HOTEL_INFO_URL, headers={"Cookie": "session=private"},
+                                        timeout=15, allow_redirects=False)
+            reply.json.return_value["data"]["orgName"] = ""
+            self.assertEqual(manual_login.read_hotel_identity("session=private"),
+                             {"hotel_name": "", "org_id": "987654"})
+            reply.status_code = 302
+            with self.assertRaisesRegex(RuntimeError, "当前酒店接口未返回成功响应"):
+                manual_login.read_hotel_identity("session=private")
+
+    def test_dual_binding_rejects_wrong_hotel_and_updates_only_meituan_name(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as directory:
+            settings = {"meituan_pms": {"org_id": "987654", "hotel_name": "美团原名", "cookie": "old"},
+                        "rezen": {"hotel_name": "Rezen 原名"}}
+            runner = SimpleNamespace(CONFIG_PATH=Path(directory) / "settings.json", load_settings=lambda: settings,
+                                     active_pms_provider=lambda _: "meituan_rezen", internal_hotel_id=lambda _: "hotel",
+                                     save_json=MagicMock())
+            api = SimpleNamespace(runner=runner)
+            with self.assertRaisesRegex(manual_login.HotelBindingMismatch, "机构 ID 不一致"):
+                manual_login.save_verified_cookie(api, "wrong", "hotel", {"hotel_name": "其他酒店", "org_id": "123"})
+            self.assertEqual(settings["meituan_pms"]["cookie"], "old")
+            runner.save_json.assert_not_called()
+            for name in ("美团新名", "美团再改名"):
+                manual_login.save_verified_cookie(api, "new", "hotel", {"hotel_name": name, "org_id": "987654"})
+                self.assertEqual(settings["meituan_pms"]["hotel_name"], name)
+                self.assertNotIn("meituan_rezen", settings)
+                self.assertEqual(settings["rezen"]["hotel_name"], "Rezen 原名")
+
     def test_bad_hotel_response_never_uses_organization_id_as_fallback(self):
         for change in (lambda r: setattr(r, "status", 302),
                        lambda r: setattr(r, "url", "https://other.example/info"),

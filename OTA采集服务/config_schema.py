@@ -275,6 +275,7 @@ CONFIG_SECTIONS = [
         "hint": "读取本机已经登录的 Rezen One，不另开客户端。会话留空时从当前登录会话读取。只写入当天房态，房费取综合预测当天。",
         "fields": [
             ("rezen.hotel_name", "酒店名称", False, False),
+            ("rezen.hotel_code", "Rezen 酒店编号", False, False),
             ("rezen.session_token", "会话（留空则读取已登录客户端的酒店会话）", True, True),
             ("rezen.base_url", "接口地址", False, True),
             ("rezen.profile_dir", "客户端会话目录（留空自动查找）", False, True),

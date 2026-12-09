@@ -30,19 +30,19 @@ def collection_window(today):
     return today - timedelta(days=RECENT_DAYS - 1), today
 
 
-def standalone_windows(today, initial):
+def booking_windows(today, initial):
     last = today + timedelta(days=30)
     if initial:
         return [collection_window(today), (today + timedelta(days=1), last)]
     return [(today, last)]
 
 
-def initial_marker(hotel_id, org_id):
+def initial_marker(hotel_id, org_id, *, provider="meituan_pms", source_ids=()):
     destination = [os.getenv(key, "") for key in
                    ("HOTEL_OTA_MYSQL_HOST", "HOTEL_OTA_MYSQL_PORT", "HOTEL_OTA_MYSQL_DATABASE")]
-    key = hashlib.sha256(json.dumps([*destination, hotel_id, org_id]).encode()).hexdigest()
+    key = hashlib.sha256(json.dumps([*destination, hotel_id, org_id, *source_ids]).encode()).hexdigest()
     output = Path(os.environ.get("HOTEL_OTA_OUTPUT_DIR") or Path(__file__).resolve().parents[1] / "OTA数据")
-    return output / "meituan_pms" / f"jd01_initial_{key}.done"
+    return output / provider / f"jd01_initial_{key}.done"
 
 
 def request_body(org_id, start, end):
@@ -115,7 +115,6 @@ def collect(cookie, hotel_id, hotel_name, org_id, *, session=None, clock=now_sha
     if not cookie.strip() or "\r" in cookie or "\n" in cookie:
         raise ValueError("请先手动登录美团 PMS")
     snapshot = snapshot or clock()
-    # 双 PMS 调用方沿用含今天的历史 30 天窗口。
     if windows is None:
         windows = [collection_window(snapshot.date())]
     owns = session is None
@@ -189,7 +188,7 @@ def main(argv=None):
         marker = initial_marker(hotel_id, org_id)
         initial = not marker.is_file()
         snapshot = now_shanghai()
-        windows = standalone_windows(snapshot.date(), initial)
+        windows = booking_windows(snapshot.date(), initial)
         rows, snapshot = collect(os.environ.get("MEITUAN_PMS_COOKIE", ""), hotel_id,
                                  os.environ.get("MEITUAN_PMS_HOTEL_NAME", "").strip(), org_id,
                                  windows=windows, snapshot=snapshot, clock=now_shanghai)

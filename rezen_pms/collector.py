@@ -5,13 +5,14 @@ import argparse
 import os
 import sys
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-from rezen_pms.client import fetch_room_chart, fetch_room_type_forecast
+from rezen_pms.client import DEFAULT_BASE, fetch_hotel_code, fetch_room_chart, fetch_room_type_forecast
 from rezen_pms.session import load_auth
 from rezen_pms.storage import sync_mysql
 from rezen_pms.transform import SOURCE, room_status_rows
@@ -28,6 +29,23 @@ def _session(token: str, profile: str) -> tuple[str, str]:
             raise ValueError("Rezen 会话无效")
         return text, ""
     return load_auth(Path(profile) if profile else None)
+
+
+@lru_cache(maxsize=4)
+def _verify_hotel_code(base_url: str, token: str, cookie: str, expected_code: str) -> None:
+    current = fetch_hotel_code(base_url, token, cookie=cookie)
+    if not current:
+        raise ValueError("无法核对 Rezen 当前登录的酒店编号，本轮不写入")
+    if current != expected_code:
+        raise ValueError("Rezen 当前登录的酒店编号与配置不符，本轮不写入")
+
+
+def verified_session(base_url: str, session_token: str, profile_dir: str) -> tuple[str, str]:
+    token, cookie = _session(session_token, profile_dir)
+    expected = os.environ.get("REZEN_HOTEL_CODE", "").strip()
+    if expected:
+        _verify_hotel_code(base_url or DEFAULT_BASE, token, cookie, expected)
+    return token, cookie
 
 
 def _view_days(value: str) -> int:
@@ -54,11 +72,18 @@ def collect(session_token: str, hotel_id: str, hotel_name: str, *, base_url: str
         raise ValueError("请配置酒店 ID 和 Rezen 酒店名称")
     if not isinstance(view_days, int):
         raise ValueError("Rezen 预测天数无效")
+    token, cookie = verified_session(base_url, session_token, profile_dir)
+    return collect_room_status(token, cookie, hotel_id, hotel_name, base_url=base_url,
+                               view_days=view_days, include_tax=include_tax, clock=clock)
+
+
+def collect_room_status(token: str, cookie: str, hotel_id: str, hotel_name: str, *, base_url: str,
+                        view_days: int, include_tax: str, clock=now_shanghai) -> list[dict]:
     snapshot = clock()
     start = snapshot.date()
-    token, cookie = _session(session_token, profile_dir)
     available, chart = fetch_room_chart(base_url, token, cookie=cookie)
-    forecast = fetch_room_type_forecast(base_url, token, start.isoformat(), 1, include_tax, cookie=cookie)
+    # 单日预测可能省略零房费房型，转换时只读取当天房费。
+    forecast = fetch_room_type_forecast(base_url, token, start.isoformat(), view_days, include_tax, cookie=cookie)
     if clock().date() != start:
         raise ValueError("采集跨越日期边界，本轮不写入，请下一轮重新采集")
     return room_status_rows(available, chart, forecast, snapshot, hotel_id, hotel_name)

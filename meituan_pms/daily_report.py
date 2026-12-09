@@ -106,13 +106,14 @@ def summary_row(item, business_date, snapshot_time, hotel_id, hotel_name):
             "orders_today": None, "snapshot_time": snapshot_time}
 
 
-def collect(cookie, hotel_id, hotel_name, org_id, *, session=None, clock=now_shanghai):
+def collect(cookie, hotel_id, hotel_name, org_id, *, session=None, clock=now_shanghai, dates=None):
     if not hotel_id or not hotel_name:
         raise ValueError("请配置酒店 ID 和美团 PMS 酒店名称")
     if not cookie.strip() or "\r" in cookie or "\n" in cookie:
         raise ValueError("请先手动登录美团 PMS")
     snapshot = clock()
-    dates = collection_dates(snapshot.date(), takeover_date())
+    if dates is None:
+        dates = collection_dates(snapshot.date(), takeover_date())
     body = request_body(org_id, dates)
     owns = session is None
     session = session or requests.Session()

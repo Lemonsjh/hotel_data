@@ -124,6 +124,7 @@ class MergeTests(unittest.TestCase):
     def test_one_side_failing_records_only_the_success_and_does_not_write(self):
         meituan = [row("溪眠", "11", 2, "100")]
         with tempfile.TemporaryDirectory() as folder, \
+             patch("pms_dual.room_status.hotel_context", return_value=("h1", "测试酒店")), \
              patch("pms_dual.room_status.collect_meituan", return_value=meituan), \
              patch("pms_dual.room_status.collect_rezen", side_effect=RuntimeError("Rezen 请求失败")), \
              patch("pms_dual.room_status.sync_mysql") as sync, \
@@ -143,6 +144,7 @@ class MergeTests(unittest.TestCase):
         meituan = [row("标准大床房", "11", 2, "100")]
         rezen = [row("雅致大床房", "FSSC", 1, "50")]
         with tempfile.TemporaryDirectory() as folder, \
+             patch("pms_dual.room_status.hotel_context", return_value=("h1", "测试酒店")), \
              patch("pms_dual.room_status.collect_meituan", return_value=meituan), \
              patch("pms_dual.room_status.collect_rezen", return_value=rezen), \
              patch.dict(os.environ, {"HOTEL_ID": "h1", "MEITUAN_PMS_HOTEL_NAME": "测试酒店",
@@ -177,7 +179,8 @@ class MergeTests(unittest.TestCase):
         meituan = [row("溪眠", "11", 2, "100", total=20)]
         rezen = [row("溪眠舒适", "SSSC", 1, "50", total=10)]
         aliases = {("pms_meituan", "溪眠"): "U1", ("pms_rezen", "溪眠舒适"): "U1"}
-        with patch("pms_dual.room_status.collect_meituan", return_value=meituan), \
+        with patch("pms_dual.room_status.hotel_context", return_value=("h1", "测试酒店")), \
+             patch("pms_dual.room_status.collect_meituan", return_value=meituan), \
              patch("pms_dual.room_status.collect_rezen", return_value=rezen), \
              patch("pms_dual.room_status.remember"), \
              patch.dict(os.environ, {"HOTEL_ID": "h1", "MEITUAN_PMS_HOTEL_NAME": "测试酒店",

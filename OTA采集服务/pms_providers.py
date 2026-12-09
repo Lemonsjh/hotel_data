@@ -38,7 +38,7 @@ YOLO_DEFAULTS = {
     "fetch_after": "07:00", "business_date_offset_days": 1, "timeout_seconds": 300,
 }
 REZEN_DEFAULTS = {
-    "enabled": False, "hotel_name": "", "base_url": "https://one.rezen.tech",
+    "enabled": False, "hotel_name": "", "hotel_code": "", "base_url": "https://one.rezen.tech",
     "session_token": "", "profile_dir": "", "view_days": 15, "include_tax": "1",
 }
 DUAL_DEFAULTS = {"enabled": False}

@@ -1,12 +1,12 @@
 """把汇总行写入现有 PMS 表。不改字段名，列与单系统报表一致。"""
 from __future__ import annotations
 
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 from pms_dual.business import (
     JD01_COLUMNS, JD02_COLUMNS, JL01_COLUMNS, JL02_COLUMNS, JL11_COLUMNS, JY01_COLUMNS, JY03_COLUMNS,
-    RS01_COLUMNS, SOURCE,
+    RS01_COLUMNS, SOURCE, performance_target_dates,
 )
 from pms_dual.merge import SOURCE as MERGE_SOURCE
 
@@ -125,6 +125,13 @@ def _cleanup(cursor, table: str, hotel_id: str, snapshot: datetime) -> None:
     cleanup_history(cursor, table, hotel_id, SOURCE, snapshot)
 
 
+def _remove_old_summary_name(cursor, table: str, period_column: str, periods: list, first: dict) -> None:
+    marks = ", ".join(["%s"] * len(periods))
+    cursor.execute(f"DELETE FROM `{table}` WHERE hotel_id=%s AND source_platform=%s AND hotel_name<>%s "
+                   f"AND dimension_type=%s AND dimension_name=%s AND `{period_column}` IN ({marks})",
+                   (first["hotel_id"], SOURCE, first["hotel_name"], "总营业指标", "总营业指标", *periods))
+
+
 def write_jy01(rows: list[dict], connection=None) -> None:
     from meituan_pms.daily_report import RECENT_DAYS, collection_dates
 
@@ -143,6 +150,8 @@ def write_jy01(rows: list[dict], connection=None) -> None:
             for existing in cur.fetchall():
                 if str(_cell(existing)) != first["hotel_id"]:
                     raise ValueError("同名日报属于其他酒店，拒绝覆盖")
+            _remove_old_summary_name(cur, "jy01_hotel_statistics_daily", "business_date",
+                                     sorted({row["business_date"] for row in rows}), first)
             _upsert(cur, "jy01_hotel_statistics_daily", rows, JY01_COLUMNS,
                     {"hotel_name", "source_platform", "business_date", "dimension_type", "dimension_name", "hotel_id"})
             _cleanup(cur, "jy01_hotel_statistics_daily", first["hotel_id"], first["snapshot_time"])
@@ -172,6 +181,7 @@ def write_jy03(rows: list[dict], connection=None) -> None:
             for existing in cur.fetchall():
                 if str(_cell(existing)) != first["hotel_id"]:
                     raise ValueError("同名月报属于其他酒店，拒绝覆盖")
+            _remove_old_summary_name(cur, "jy03_hotel_statistics_month", "period_month", months, first)
             _upsert(cur, "jy03_hotel_statistics_month", rows, JY03_COLUMNS,
                     {"hotel_id", "hotel_name", "source_platform", "period_month", "dimension_type", "dimension_name"})
             _cleanup(cur, "jy03_hotel_statistics_month", first["hotel_id"], first["snapshot_time"])
@@ -201,13 +211,16 @@ def needs_month_backfill(hotel_id: str, snapshot: datetime, connection=None) -> 
 
 
 def write_jl02(rows: list[dict], connection=None) -> None:
-    from meituan_pms.performance_report import CATEGORY, CORE_METRICS, collection_dates
+    from meituan_pms.performance_report import CATEGORY, CORE_METRICS
 
     if not rows:
         raise ValueError("经营业绩为空，保留旧数据")
     first = rows[0]
-    expected = set(collection_dates(first["snapshot_time"].date()))
+    expected = set(performance_target_dates(first["snapshot_time"].date()))
     keys = {(row["business_date"], row["metric_name"]) for row in rows}
+    if (len(keys) != len(rows) or {day for day, _ in keys} != expected
+            or any(not CORE_METRICS <= {name for row_day, name in keys if row_day == day} for day in expected)):
+        raise ValueError("经营业绩日期或核心指标不完整，拒绝写入")
     owns = connection is None
     connection = connection or _connect()
     try:
@@ -232,8 +245,6 @@ def write_jl02(rows: list[dict], connection=None) -> None:
                     cur.execute("DELETE FROM `jl02_hotel_performance_daily` WHERE hotel_id=%s AND source_platform=%s "
                                 "AND category=%s AND business_date=%s AND metric_name=%s",
                                 (first["hotel_id"], PREVIOUS_MEITUAN, CATEGORY, day, name))
-            if any(not CORE_METRICS <= {metric for row_day, metric in keys if row_day == day} for day in expected):
-                raise ValueError("经营业绩核心指标不完整，拒绝写入")
             _upsert(cur, "jl02_hotel_performance_daily", rows, JL02_COLUMNS,
                     {"hotel_id", "business_date", "category", "metric_name"})
             _cleanup(cur, "jl02_hotel_performance_daily", first["hotel_id"], first["snapshot_time"])
@@ -378,17 +389,20 @@ def ensure_source_payment_id(cursor) -> None:
 
 def write_rs01(rows: list[dict], snapshot: datetime, *, initial: bool, connection=None) -> None:
     from meituan_pms.revenue_report import collection_windows
+    from meituan_pms.takeover import takeover_date
 
-    windows = collection_windows(snapshot.date(), initial, monthly_refresh=True)
     if not rows:
         return
+    windows = collection_windows(snapshot.date(), initial, takeover_date())
     first = rows[0]
     keys = {(row.get("order_id"), row.get("business_date"), row.get("room_no"), row.get("charge_subject"),
              str(row.get("source_payment_id") or "")) for row in rows}
     if (len(keys) != len(rows) or any(
             row.get("hotel_id") != first["hotel_id"] or row.get("hotel_name") != first["hotel_name"]
             or row.get("source_platform") != SOURCE or row.get("snapshot_time") != snapshot
-            or not row.get("order_id") or not row.get("room_no") or not row.get("charge_subject")
+            or (not row.get("order_id") and not (
+                row.get("mapping_platform") == "pms_rezen" and row.get("source_payment_id")))
+            or not row.get("room_no") or not row.get("charge_subject")
             or not any(start <= row["business_date"] <= end for start, end in windows) for row in rows)):
         raise ValueError("房费明细酒店、批次、唯一键或日期范围不一致，拒绝写入")
     owns = connection is None
@@ -410,13 +424,13 @@ def write_rs01(rows: list[dict], snapshot: datetime, *, initial: bool, connectio
                             "AND business_date BETWEEN %s AND %s",
                             (first["hotel_id"], PREVIOUS_MEITUAN, windows[0][0], windows[-1][1]))
             _attach_room_types(cur, rows)
-            # 以前为了躲开唯一键写成 mt:/rz: 的单号，下次写入时从本次查询窗口里清掉，避免和新的原单号叠成两份房费。
+            # 单号和碰撞标记可能变化，按营业日整批替换以保留正确的房费合计。
+            days = sorted({row["business_date"] for row in rows})
+            placeholders = ", ".join(["%s"] * len(days))
             cur.execute(
                 "DELETE FROM `rs01_room_revenue_daily` WHERE hotel_id=%s AND source_platform=%s "
-                "AND business_date BETWEEN %s AND %s AND (order_id LIKE 'mt:%%' OR order_id LIKE 'rz:%%')",
-                (first["hotel_id"], SOURCE, windows[0][0], windows[-1][1]))
-            _upsert(cur, "rs01_room_revenue_daily", rows, RS01_COLUMNS,
-                    {"hotel_id", "order_id", "business_date", "room_no", "charge_subject", "source_payment_id"})
+                f"AND business_date IN ({placeholders})", (first["hotel_id"], SOURCE, *days))
+            _insert(cur, "rs01_room_revenue_daily", rows, RS01_COLUMNS)
             _cleanup(cur, "rs01_room_revenue_daily", first["hotel_id"], snapshot)
         connection.commit()
     except Exception:
@@ -427,10 +441,14 @@ def write_rs01(rows: list[dict], snapshot: datetime, *, initial: bool, connectio
             connection.close()
 
 
-def write_jd01(rows: list[dict], snapshot: datetime, connection=None) -> None:
-    from meituan_pms.booking_report import RETENTION_DAYS, collection_window
+def write_jd01(rows: list[dict], snapshot: datetime, window: tuple[date, date], connection=None) -> None:
+    from meituan_pms.booking_report import RETENTION_DAYS
 
-    start_day, end_day = collection_window(snapshot.date())
+    hotel_id = rows[0]["hotel_id"] if rows else _hotel_from_env()
+    start_day, end_day = window
+    if any(row["hotel_id"] != hotel_id or row["source_platform"] != SOURCE or row["snapshot_time"] != snapshot
+           or not start_day <= row["arrival_time"].date() <= end_day for row in rows):
+        raise ValueError("JD01 订单快照范围不一致")
     owns = connection is None
     connection = connection or _connect()
     try:
@@ -441,12 +459,12 @@ def write_jd01(rows: list[dict], snapshot: datetime, connection=None) -> None:
             end = datetime.combine(end_day + timedelta(days=1), time.min)
             cur.execute("DELETE FROM `jd01_booking_detail` WHERE hotel_id=%s AND source_platform=%s "
                         "AND arrival_time >= %s AND arrival_time < %s",
-                        (rows[0]["hotel_id"] if rows else _hotel_from_env(), SOURCE, start, end))
+                        (hotel_id, SOURCE, start, end))
             if rows:
                 _insert(cur, "jd01_booking_detail", rows, JD01_COLUMNS)
             cutoff = datetime.combine(snapshot.date() - timedelta(days=RETENTION_DAYS - 1), time.min)
             cur.execute("DELETE FROM `jd01_booking_detail` WHERE hotel_id=%s AND source_platform=%s AND arrival_time < %s",
-                        (_hotel_from_env(), SOURCE, cutoff))
+                        (hotel_id, SOURCE, cutoff))
         connection.commit()
     except Exception:
         connection.rollback()

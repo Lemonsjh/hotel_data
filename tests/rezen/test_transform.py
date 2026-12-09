@@ -1,7 +1,9 @@
 import unittest
 from datetime import date, datetime
 from decimal import Decimal
+from unittest.mock import patch
 
+from rezen_pms import collector
 from rezen_pms.transform import room_chart_rows, room_status_rows
 
 
@@ -40,6 +42,23 @@ def forecast():
 
 
 class RezenTransformTests(unittest.TestCase):
+    def test_collector_uses_configured_query_window_and_keeps_today_only(self):
+        payload = forecast()
+        payload["body"]["items"][2]["detailRows"] = [
+            {"name": "房费", "data": {"2026-11-10": "0", "2026-11-11": "99"}},
+        ]
+        with (
+            patch.object(collector, "_session", return_value=("test-session", "")),
+            patch.object(collector, "fetch_room_chart", return_value=chart()),
+            patch.object(collector, "fetch_room_type_forecast", return_value=payload) as fetch_forecast,
+        ):
+            rows = collector.collect("", "h1", "测试酒店", view_days=15, clock=lambda: STAMP)
+
+        fetch_forecast.assert_called_once_with("", "test-session", "2026-11-10", 15, "1", cookie="")
+        self.assertEqual({row["stay_date"] for row in rows}, {STAMP.date()})
+        self.assertEqual({row["pms_room_type_id"]: row["room_revenue"] for row in rows},
+                         {"SSSC": Decimal("148"), "FSSC": Decimal("0")})
+
     def test_room_chart_counts_occupied_separately_from_repair(self):
         available, rooms = chart()
         rows = room_chart_rows(available, rooms, STAMP, "h1", "测试酒店")

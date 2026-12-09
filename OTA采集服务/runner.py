@@ -496,6 +496,7 @@ def build_env(settings: dict[str, Any], platform: str | None = None) -> dict[str
         config = settings.get("rezen") or {}
         env["HOTEL_ID"] = internal_hotel_id(settings)
         env["REZEN_HOTEL_NAME"] = str(config.get("hotel_name") or "").strip()
+        env["REZEN_HOTEL_CODE"] = str(config.get("hotel_code") or "").strip()
         env["REZEN_BASE_URL"] = str(config.get("base_url") or "https://one.rezen.tech").strip()
         env["REZEN_SESSION"] = str(config.get("session_token") or "").strip()
         env["REZEN_PROFILE_DIR"] = str(config.get("profile_dir") or "").strip()
@@ -868,15 +869,18 @@ def config_warnings(settings: dict[str, Any]) -> list[str]:
         for key in ("isql_path", "interfaces_file", "server", "database", "username"):
             if not foxhis.get(key):
                 warnings.append(f"Foxhis {key} is empty; please complete its read-only connection settings.")
+    dual = active_pms_provider(settings) == "meituan_rezen"
     if (settings.get("meituan_pms") or {}).get("enabled", False):
-        for key in ("cookie", "hotel_name", "org_id"):
+        for key in (("cookie", "org_id") if dual else ("cookie", "hotel_name", "org_id")):
             if not (settings.get("meituan_pms") or {}).get(key):
                 warnings.append(f"Meituan PMS {key} is empty; collection cannot run.")
     bdx = settings.get("bdx") or {}
     if bdx.get("enabled") and not all(bdx.get(key) for key in ("hotel_code", "username", "password")):
         warnings.append("北斗星 PMS 缺少酒店编号、账号或密码，请先在配置页登录并保存。")
-    if (settings.get("rezen") or {}).get("enabled", False) and not (settings.get("rezen") or {}).get("hotel_name"):
+    if not dual and (settings.get("rezen") or {}).get("enabled", False) and not (settings.get("rezen") or {}).get("hotel_name"):
         warnings.append("Rezen hotel_name is empty; collection cannot run.")
+    if dual and not (settings.get("rezen") or {}).get("hotel_code"):
+        warnings.append("请在配置页检查 Rezen 连接并绑定酒店编号。")
     if (settings.get("meituan") or {}).get("enabled", True) and not (settings.get("meituan") or {}).get("me_cookie"):
         warnings.append("MEITUAN_ME_COOKIE is empty; Meituan collection cannot run.")
     if (settings.get("ctrip") or {}).get("enabled", True) and not (settings.get("ctrip") or {}).get("cookie"):

@@ -3,6 +3,8 @@ import re
 import time
 from urllib.parse import urlsplit
 
+import requests
+
 from .room_status import parse_room_types
 import config_transaction
 import pms_providers
@@ -10,6 +12,10 @@ import pms_providers
 PLATFORM = "meituan_pms"
 ROOM_TYPES_PATH = "/hotelpms/api/v1/inventory/rooms/getRealTimeRoomCount"
 HOTEL_INFO_URL = "https://pms.meituan.com/hotelpms/api/v1/queryUserCurrentLoginInfo"
+
+
+class HotelBindingMismatch(ValueError):
+    """登录门店与双 PMS 原来绑定的美团机构不同。"""
 
 
 def verified_login(response):
@@ -37,14 +43,34 @@ def fetch_hotel_identity(context, cookie):
     return parse_hotel_identity(response.json())
 
 
-def parse_hotel_identity(payload):
+def read_hotel_identity(cookie):
+    """根据本次采集使用的 Cookie 核对实际登录酒店。"""
+    cookie = cookie.strip()
+    if not cookie or "\r" in cookie or "\n" in cookie:
+        raise ValueError("请先登录美团 PMS")
+    try:
+        response = requests.get(HOTEL_INFO_URL, headers={"Cookie": cookie}, timeout=15, allow_redirects=False)
+    except requests.RequestException:
+        raise RuntimeError("无法查询美团 PMS 当前登录酒店") from None
+    if response.status_code != 200 or response.url != HOTEL_INFO_URL:
+        raise RuntimeError("美团 PMS 当前酒店接口未返回成功响应")
+    try:
+        payload = response.json()
+    except ValueError:
+        raise RuntimeError("美团 PMS 当前酒店接口未返回有效响应") from None
+    return parse_hotel_identity(payload, require_name=False)
+
+
+def parse_hotel_identity(payload, *, require_name=True):
     data = payload.get("data") if isinstance(payload, dict) else None
     if not isinstance(data, dict) or payload.get("code") != 10000 or str(data.get("orgType")) != "4":
         raise ValueError("当前登录机构不是有效酒店")
     org_id = str(data.get("hotelId") or "").strip()
     name = data.get("orgName")
     name = " ".join(name.split()) if isinstance(name, str) else ""
-    if not re.fullmatch(r"[0-9]+", org_id) or not name or len(name) > 255:
+    if len(name) > 255:
+        name = ""
+    if not re.fullmatch(r"[0-9]+", org_id) or (require_name and not name):
         raise ValueError("当前酒店名称或酒店标识缺失")
     return {"hotel_name": name, "org_id": org_id}
 
@@ -56,10 +82,15 @@ def save_verified_cookie(api, cookie, hotel_id, identity=None):
             raise ValueError("当前酒店信息无效，未保存登录结果")
     with config_transaction.transaction(api.runner.CONFIG_PATH):
         settings = api.runner.load_settings()
-        if (not pms_providers.uses_meituan_pms_login(api.runner.active_pms_provider(settings))
+        provider = api.runner.active_pms_provider(settings)
+        if (not pms_providers.uses_meituan_pms_login(provider)
                 or api.runner.internal_hotel_id(settings) != hotel_id):
             raise RuntimeError("当前酒店或 PMS 已切换，本次登录状态未保存，请重新打开助手")
         section = settings.setdefault(PLATFORM, {})
+        if provider == "meituan_rezen" and identity is not None:
+            bound_id = str(section.get("org_id") or "").strip()
+            if bound_id and bound_id != str(identity["org_id"]):
+                raise HotelBindingMismatch("当前登录的美团 PMS 酒店与双 PMS 配置的机构 ID 不一致，未保存登录状态")
         section["cookie"] = cookie
         if identity is not None:
             section.update(hotel_name=identity["hotel_name"].strip(), org_id=str(identity["org_id"]))
@@ -129,6 +160,9 @@ def run(switch_account, *, api):
     except api.LoginCancelled as exc:
         api.write_status(PLATFORM, "cancelled", str(exc), pid=0)
         return 1
+    except HotelBindingMismatch as exc:
+        api.write_status(PLATFORM, "failed", str(exc), pid=0)
+        return 2
     except Exception:
         api.write_status(PLATFORM, "failed", "美团 PMS 手动登录未完成，未更新 Cookie，请重新打开助手", pid=0)
         return 2
