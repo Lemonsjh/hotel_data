@@ -29,12 +29,35 @@ class GuestReportTests(unittest.TestCase):
         self.assertEqual([row["guest_source"] for row in rows], ["携程", "携程", None])
         self.assertNotIn("id_card_number", rows[0])
 
+    def test_overnight_checkout_keeps_business_day_and_actual_time(self):
+        overnight = {**ITEM, "CheckOutDate": "12/01/2026 00:00:00", "CheckOutDateTime": "12/02/2026 01:14:03"}
+        rows = report.transform([ITEM, overnight], DAY, SNAPSHOT, "demo", "示例酒店")
+        self.assertEqual([row["business_date"] for row in rows], [DAY, DAY])
+        self.assertEqual(rows[1]["departure_time"], datetime(2026, 12, 2, 1, 14, 3))
+
     def test_wrong_date_or_unconfirmed_stay_is_not_saved(self):
         for changes in ({"CheckOutDateTime": "12/02/2026 08:21:37"}, {"StatusName": "在住"},
+                        {"CheckOutDate": "12/02/2026 00:00:00"}, {"CheckOutDate": ""},
+                        {"CheckOutDate": "12/01/2026 00:00:00", "CheckOutDateTime": "12/02/2026 12:00:00"},
+                        {"CheckOutDate": "12/01/2026 00:00:00", "CheckOutDateTime": "11/30/2026 23:00:00"},
                         {"CheckInDateTime": "12/01/2026 10:21:37"}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 report.transform([{**ITEM, **changes}], DAY, SNAPSHOT, "demo", "示例酒店")
         self.assertEqual(report.transform([], DAY, SNAPSHOT, "demo", "示例酒店"), [])
+
+    def test_waits_for_night_audit_before_reading_or_replacing_yesterday(self):
+        with (patch.object(report, "authenticate", return_value="示例酒店"),
+              patch.object(report, "business_day", return_value=DAY),
+              patch.object(report, "fetch_departures") as fetch):
+            rows = report.collect("demo", "code", "user", "pw", "示例酒店", snapshot=SNAPSHOT)
+            self.assertIsNone(rows)
+            fetch.assert_not_called()
+        with (patch.object(report, "collect", return_value=rows),
+              patch.object(report, "sync_guest_details") as sync,
+              patch("builtins.print") as output):
+            self.assertEqual(report.main([]), 0)
+            self.assertTrue(output.call_args.args[0].startswith("SKIP [jd02]"))
+            sync.assert_not_called()
 
     def test_request_selects_actual_checkout_and_companions(self):
         session = MagicMock()

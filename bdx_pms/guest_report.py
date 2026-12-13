@@ -12,7 +12,7 @@ import requests
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from bdx_pms.booking_report import text
 from bdx_pms.collector import now_shanghai
-from bdx_pms.room_analysis import number
+from bdx_pms.room_analysis import business_day, number
 from bdx_pms.storage import SOURCE
 from OTA采集服务.bdx_login import BASE_URL, authenticate
 from OTA采集服务.pms_guest_storage import sync_guest_details
@@ -46,9 +46,13 @@ def transform(items, day, snapshot, hotel_id, hotel_name):
         try:
             arrival, departure = (datetime.strptime(item[key], "%m/%d/%Y %H:%M:%S")
                                   for key in ("CheckInDateTime", "CheckOutDateTime"))
+            # 夜审前跨午夜退房时，离店营业日和实际离店时间的自然日可能不同。
+            checkout_day = departure.date()
+            if "CheckOutDate" in item:
+                checkout_day = datetime.strptime(item["CheckOutDate"], "%m/%d/%Y %H:%M:%S").date()
         except (KeyError, TypeError, ValueError):
-            raise ValueError(f"北斗星 JD02 {day} 实际入住或离店时间无效") from None
-        if departure.date() != day or departure < arrival:
+            raise ValueError(f"北斗星 JD02 {day} 入住时间、离店营业日或离店时间无效") from None
+        if checkout_day != day or departure.date() < day or not arrival <= departure <= snapshot:
             raise ValueError(f"北斗星 JD02 {day} 实际离店日期或时间不符")
         price = text(item.get("Price"))
         order_id = text(item.get("BookNo"))
@@ -72,6 +76,8 @@ def collect(hotel_id, hotel_code, username, password, configured_name, *, snapsh
         hotel_name = authenticate(session, hotel_code, username, password)
         if not hotel_name or (configured_name and hotel_name != configured_name):
             raise ValueError("北斗星 JD02 登录返回的酒店名称缺失或与配置不符")
+        if business_day(session, hotel_code, hotel_name, report="JD02") <= day:
+            return None
         rows = transform(fetch_departures(session, day), day, snapshot, hotel_id, hotel_name)
     if clock().date() != snapshot.date():
         raise ValueError("北斗星 JD02 采集跨日，本轮不写入")
@@ -89,6 +95,9 @@ def main(argv=None):
             hotel_id, os.getenv("BDX_PMS_HOTEL_CODE", "").strip(), os.getenv("BDX_PMS_USERNAME", "").strip(),
             os.getenv("BDX_PMS_PASSWORD", ""), os.getenv("BDX_PMS_HOTEL_NAME", "").strip(), snapshot=snapshot,
         )
+        if rows is None:
+            print("SKIP [jd02] 北斗星昨日夜审尚未完成，下轮重试。")
+            return 0
         if not args.dry_run:
             sync_guest_details(rows, hotel_id, snapshot, SOURCE, "pms_bdx")
         day = snapshot.date() - timedelta(days=1)
