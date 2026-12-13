@@ -246,6 +246,11 @@ where isnull(F_RoomType, '') <> ''
 order by f_id
 """
 
+# 实时房态加查本营业日已排房预订，JL11 仅取房量。
+ROOM_RESERVED_COUNT = """(select count(*) from T_RoomOrder o4
+      where o4.F_KeyId = s.F_RoomNo and o4.F_Status = '预订'
+        and o4.F_BeginDateTime >= '{day_start}' and o4.F_BeginDateTime < '{day_end}')"""
+
 # 房号级实时房态：每房取最新一条清洁记录，房型与在住状态从入住单倒推。
 # 有效范围 = 近 N 天有过记录的房间 ∪ 当前在住的房间，
 # 后者兜住刚入住、尚未产生清洁记录，或长期未改状态的在住房间。
@@ -257,6 +262,7 @@ select
              order by o.F_DateTime desc), '') as room_type_name,
     isnull((select count(*) from T_RoomOrder o2
              where o2.F_KeyId = s.F_RoomNo and o2.F_Status = '入住'), 0) as inhouse_count,
+    {reserved_count} as reserved_count,
     isnull(s.F_Caption, '') as clean_status
 from T_Show_RoomStatus s
 where s.F_ID in (

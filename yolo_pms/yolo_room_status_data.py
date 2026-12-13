@@ -7,7 +7,7 @@ pms_room_type_hourly_status 是同一批数据按小时留档，用于观察日�
 
 口径
   · 房量   近 30 天有房态记录或当前在住的房号，按最近一次入住归到房型
-  · 在住   T_RoomOrder.F_Status='入住' 的房号数，available = total - occupied
+  · 已售   在住房与本营业日已排房预订按房号去重，可售等于房量减已售
   · 房费   T_PriceList 营业日累计（05:00 为界），仅 F_RoomPriceOrOther='房价'
   · 房晚   每笔房费计 1，钟点房计 0.5
   · adr    房费 / 房晚，房晚为 0 时留 NULL
@@ -43,6 +43,7 @@ from yolo_common import (  # noqa: E402
 )
 from yolo_sql import (  # noqa: E402
     ROOM_ORPHAN_REVENUE_QUERY,
+    ROOM_RESERVED_COUNT,
     ROOM_REVENUE_QUERY,
     ROOM_STATUS_QUERY,
     ROOM_TYPE_ID_QUERY,
@@ -137,9 +138,14 @@ def fetch_room_type_ids(config) -> tuple[dict[str, str], dict[str, str]]:
     return mapping, applied
 
 
-def fetch_rooms(config, since: date) -> list[dict[str, str]]:
-    rows = query(ROOM_STATUS_QUERY.format(since=since.isoformat()), config, timeout=240,
-                 required=("room_no", "room_type_name", "inhouse_count"))
+def fetch_rooms(config, since: date, window: tuple[datetime, datetime] | None = None) -> list[dict[str, str]]:
+    reserved_count = "0"
+    if window is not None:
+        start, end = window
+        reserved_count = ROOM_RESERVED_COUNT.format(day_start=stamp_text(start), day_end=stamp_text(end))
+    sql = ROOM_STATUS_QUERY.format(since=since.isoformat(), reserved_count=reserved_count)
+    rows = query(sql, config, timeout=240,
+                 required=("room_no", "room_type_name", "inhouse_count", "reserved_count"))
     if not rows:
         raise YoloError("房态查询为空，已保留上次快照。")
     return rows
@@ -186,12 +192,13 @@ def fetch_revenue(config, start: datetime, end: datetime) -> tuple[dict[str, dic
 
 def build_rows(rooms: list[dict[str, str]], type_ids: dict[str, str],
                revenue: dict[str, dict], config,
-               moment: datetime, stay_date: date) -> tuple[list[dict], dict[str, int], RowIssues]:
+               moment: datetime, stay_date: date) -> tuple[list[dict], dict[str, int], dict[str, int], RowIssues]:
     """房号聚合到房型并关联房费；有缺口时只生成诊断预览。"""
     buckets: dict[str, dict] = {}
     seen: set[str] = set()
     skipped: dict[str, int] = {}
     issues = RowIssues("房态")
+    inhouse_rooms = reserved_rooms = 0
 
     for room in rooms:
         issues.seen()
@@ -213,14 +220,17 @@ def build_rows(rooms: list[dict[str, str]], type_ids: dict[str, str],
             issues.skip("房型没有有效标识", f"房号 {room_no} → {name}")
             continue
         try:
-            inhouse = to_int(room["inhouse_count"])
-        except YoloError:
-            issues.skip("在住数非法", f"房号 {room_no} → {room.get('inhouse_count')!r}")
+            inhouse = to_int(room["inhouse_count"]) > 0
+            reserved = to_int(room["reserved_count"]) > 0
+        except YoloError as exc:
+            issues.skip("在住或预订数非法", f"房号 {room_no} → {exc}")
             continue
 
         bucket = buckets.setdefault(name, {"total": 0, "occupied": 0})
         bucket["total"] += 1
-        bucket["occupied"] += int(inhouse > 0)
+        bucket["occupied"] += int(inhouse or reserved)
+        inhouse_rooms += int(inhouse)
+        reserved_rooms += int(reserved)
 
     unknown = sorted(set(revenue) - set(buckets) - set(skipped))
     for name in unknown:
@@ -254,7 +264,7 @@ def build_rows(rooms: list[dict[str, str]], type_ids: dict[str, str],
             "adr": rounded(room_revenue / nights) if room_revenue is not None and nights else None,
             "revpar": rounded(room_revenue / total) if room_revenue is not None else None,
         })
-    return rows, skipped, issues
+    return rows, skipped, {"inhouse_rooms": inhouse_rooms, "reserved_rooms": reserved_rooms}, issues
 
 
 # ---------------------------------------------------------------------------
@@ -336,9 +346,9 @@ def collect(config, moment: datetime) -> dict:
     since = moment.date() - timedelta(days=ROOM_LOOKBACK_DAYS)
 
     type_ids, aliased = fetch_room_type_ids(config)
-    rooms = fetch_rooms(config, since)
+    rooms = fetch_rooms(config, since, (start, end))
     revenue, orphan, revenue_issues = fetch_revenue(config, start, end)
-    rows, skipped_types, issues = build_rows(rooms, type_ids, revenue, config, moment, stay_date)
+    rows, skipped_types, occupancy, issues = build_rows(rooms, type_ids, revenue, config, moment, stay_date)
     skipped_fees = [revenue.get(name, {}).get("room_revenue", Decimal("0")) for name in skipped_types]
     skipped_revenue = None if None in skipped_fees else rounded(sum(skipped_fees, Decimal("0")))
     incomplete = bool(issues.total or revenue_issues.total or not rows)
@@ -369,7 +379,8 @@ def collect(config, moment: datetime) -> dict:
         "window": [start.isoformat(), end.isoformat()],
         "source_room_count": len(rooms),
         "room_count": int(sum(row["total_rooms"] for row in rows)),
-        "inhouse_rooms": int(sum(row["occupied_rooms"] for row in rows)),
+        **occupancy,
+        "sold_rooms": int(sum(row["occupied_rooms"] for row in rows)),
         "row_count": len(rows),
         "written": written,
         "dry_run": dry_run,
@@ -381,7 +392,8 @@ def collect(config, moment: datetime) -> dict:
         "skipped_room_revenue": skipped_revenue,
         "alias_room_types": aliased,
         "orphan_revenue": orphan,
-        "basis": "房量取近30天有房态记录或当前在住的房号；房费为营业日05:00起累计实际值，"
+        "basis": "房量取近30天有房态记录或当前在住的房号；已售为在住或本营业日已排房预订；"
+                 "房费为营业日05:00起累计实际值，"
                  "钟点房按0.5房晚折算；超预订余乐通无此概念，留空",
         "rows": rows,
     }
