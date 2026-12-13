@@ -1,12 +1,10 @@
-"""北斗星 RS01 按入账营业日写入房费明细。"""
-from __future__ import annotations
-
+"""北斗星、选住 RS01 按入账营业日写入房费明细。"""
 from datetime import datetime
-
-import pymysql
+from functools import partial
 
 from bdx_pms.daily_storage import collection_dates
 from bdx_pms.storage import SOURCE
+from bdx_pms.report_storage import transaction, replace_by_day, has_history as history
 from OTA采集服务.pms_history_retention import cleanup_history
 
 TABLE = "rs01_room_revenue_daily"
@@ -18,17 +16,7 @@ COLUMNS = (
 )
 ROW_KEY = ("order_id", "business_date", "room_no", "charge_subject", "source_payment_id")
 
-
-def has_history(connection, hotel_id: str, *, source=SOURCE) -> bool:
-    try:
-        with connection.cursor() as cur:
-            cur.execute(f"SELECT 1 FROM `{TABLE}` WHERE hotel_id=%s AND source_platform=%s LIMIT 1", (hotel_id, source))
-            return cur.fetchone() is not None
-    except pymysql.MySQLError as exc:
-        if exc.args and exc.args[0] == 1146:
-            return False
-        raise
-
+has_history = partial(history, TABLE)
 
 def sync_mysql(rows: list[dict], hotel_id: str, snapshot: datetime, *, initialized: bool, connection=None,
                source=SOURCE, mapping_platform="pms_bdx") -> None:
@@ -53,40 +41,6 @@ def sync_mysql(rows: list[dict], hotel_id: str, snapshot: datetime, *, initializ
 
     scope = "hotel_id=%s AND business_date BETWEEN %s AND %s"
     params = (hotel_id, days[0], days[-1])
-    owns = connection is None
-    if owns:
-        from ota_mysql_writer import connect_mysql
-        connection = connect_mysql()
-    try:
-        with connection.cursor() as cur:
-            cur.execute(f"SELECT source_platform, snapshot_time FROM `{TABLE}` WHERE {scope} FOR UPDATE", params)
-            for existing in cur.fetchall():
-                saved_source, stamp = ((existing["source_platform"], existing["snapshot_time"])
-                                       if isinstance(existing, dict) else existing)
-                if saved_source != source or stamp > snapshot:
-                    raise ValueError(f"{label} RS01 目标营业日已有其他 PMS 或更新批次，保留原记录")
-            cur.execute(f"DELETE FROM `{TABLE}` WHERE {scope} AND source_platform=%s", (*params, source))
-            if records:
-                cur.execute("SELECT source_room_type_name, room_type_id FROM hotel_room_type_mapping "
-                            "WHERE hotel_id=%s AND source_platform=%s AND is_active=1 AND source_product_id=''",
-                            (hotel_id, mapping_platform))
-                aliases = {}
-                for alias in cur.fetchall():
-                    name, room_type_id = (
-                        (alias["source_room_type_name"], alias["room_type_id"]) if isinstance(alias, dict) else alias
-                    )
-                    if name and room_type_id:
-                        aliases.setdefault(name, set()).add(room_type_id)
-                for record in records:
-                    ids = aliases.get(record["room_type_name"], set())
-                    record["room_type_id"] = next(iter(ids)) if len(ids) == 1 else None
-                cur.executemany(f"INSERT INTO `{TABLE}` ({', '.join(COLUMNS)}) "
-                                f"VALUES ({', '.join('%(' + column + ')s' for column in COLUMNS)})", records)
-            cleanup_history(cur, TABLE, hotel_id, source, snapshot)
-        connection.commit()
-    except Exception:
-        connection.rollback()
-        raise
-    finally:
-        if owns:
-            connection.close()
+    with transaction(connection) as cur:
+        replace_by_day(cur, TABLE, COLUMNS, records, source, mapping_platform, scope, params, snapshot)
+        cleanup_history(cur, TABLE, hotel_id, source, snapshot)

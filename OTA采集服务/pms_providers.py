@@ -209,12 +209,8 @@ PMS_PROVIDERS: dict[str, dict[str, Any]] = {
         "platform": "xuanzhu", "config_key": "xuanzhu", "card_key": "xuanzhu", "badge": "XUANZHU PMS",
         "default_code_dir": "xuanzhu_pms", "cwd_from_script": False,
         "entry_script": "", "entry_args": [], "scripts": [
-            ("xuanzhu", "xuanzhu_room_status.py", []), ("xuanzhu", "xuanzhu_jd01.py", []),
-            ("xuanzhu", "xuanzhu_jy01.py", []),
-            ("xuanzhu", "xuanzhu_jl01.py", []), ("xuanzhu", "xuanzhu_jy03.py", []),
-            ("xuanzhu", "xuanzhu_jl11.py", []), ("xuanzhu", "xuanzhu_rs01.py", []),
-            ("xuanzhu", "xuanzhu_jd02.py", []),
-            ("xuanzhu", "xuanzhu_ota_mapping.py", []),
+            ("xuanzhu", f"xuanzhu_{name}.py", [])
+            for name in ("room_status", "jd01", "jy01", "jl01", "jy03", "jl11", "rs01", "jd02", "ota_mapping")
         ],
         "probe_action": "", "channel": "http", "timeout_seconds": 120,
     },

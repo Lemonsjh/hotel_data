@@ -83,6 +83,22 @@ class PMSRunnerTests(unittest.TestCase):
                 self.assertEqual(sum(child["status"] == "success" for child in result["subtasks"]), 2)
                 self.assertIn(self.specs[position][1], result["error_summary"])
 
+    def test_xuanzhu_table_failure_is_local_and_only_failed_report_retries(self):
+        self.settings["pms"]["provider"] = "xuanzhu"
+        self.settings["xuanzhu"] = {"enabled": True}
+        self.specs[:] = [("xuanzhu", f"xuanzhu_{name}.py", []) for name in ("jy01", "jl01", "jl11")]
+        for _, name, _ in self.specs:
+            (self.root / name).touch()
+        with patch.object(runner, "ensure_task_tables", side_effect=[
+            ValueError("table"), None, ValueError("jl01 table"), None, None,
+        ]), patch("xuanzhu_worker.ReportWorker.run", return_value=ProcessResult(0, "OK")) as run:
+            first = self.run_task()
+            self.assertEqual(first["status"], "partial_failed")
+            self.assertEqual([r["status"] for r in first["subtasks"]], ["success", "failed", "success"])
+            second = self.run_task()
+            self.assertEqual([r["status"] for r in second["subtasks"]], ["skipped", "success", "skipped"])
+            self.assertEqual(run.call_count, 3)
+
     def test_timeout_and_launch_error_allow_later_report_to_run(self):
         self.execute.side_effect = [ProcessTimeoutError(60, "timeout"), OSError("cannot launch"), ProcessResult(0, "OK")]
         result = self.run_task()

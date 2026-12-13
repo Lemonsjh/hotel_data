@@ -1,5 +1,6 @@
 """PMS 串行子采集：隔离单张报表故障，保留中断和整体失败语义。"""
 import json
+from contextlib import closing, nullcontext
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 
@@ -67,7 +68,15 @@ def daily_state(api, platform, env):
     return api.STATUS_PATH.parent / f"{platform}_daily_{key}.json"
 
 
-def run_pms_subtasks(specs, settings, status, result, python, base_dir, log_path, api):
+def run_pms_subtasks(specs, settings, status, result, python, base_dir, log_path, api, *, check_separately=False):
+    from xuanzhu_worker import ReportWorker
+    reuse = len(specs) > 1 and all(platform == "xuanzhu" for platform, _, _ in specs)
+    with closing(ReportWorker()) if reuse else nullcontext() as worker:
+        execute = worker.run if worker else api.run_streamed
+        _run_reports(specs, settings, status, result, python, base_dir, log_path, api, execute, check_separately)
+
+
+def _run_reports(specs, settings, status, result, python, base_dir, log_path, api, execute, check_separately):
     children = [{"script": script.name, "status": "pending", "return_code": None, "error_summary": ""}
                 for _platform, script, _args in specs]
     result["subtasks"] = children
@@ -113,8 +122,10 @@ def run_pms_subtasks(specs, settings, status, result, python, base_dir, log_path
                         env["BDX_RS01_INITIALIZED"] = "1"
             else:
                 daily_path = None
+            if check_separately:
+                api.ensure_task_tables("pms_fetch", settings, [(platform, script, args)])
             timeout = max(api.task_timeout(settings, platform), MIN_REPORT_TIMEOUTS.get((platform, script.name), 0))
-            completed = api.run_streamed(
+            completed = execute(
                 [python, str(script), *args],
                 cwd=str(script.parent if platform == "pms" else base_dir),
                 env=env, timeout=timeout,

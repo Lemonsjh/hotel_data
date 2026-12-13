@@ -669,13 +669,21 @@ def run_task(name: str, settings: dict[str, Any], status: dict[str, Any]) -> dic
 
     begin = datetime.now()
     try:
-        ensure_task_tables(name, settings, resolved_specs)
+        check_separately = False
+        try:
+            ensure_task_tables(name, settings, resolved_specs)
+        except Exception:
+            if name != "pms_fetch" or active_pms_provider(settings) != "xuanzhu":
+                raise
+            # 一张表建表失败时，改在各自子任务内检查，避免中止整轮。
+            check_separately = True
         if name == "pms_fetch":
             if active_pms_provider(settings) == "foxhis":
                 ensure_foxhis_hotel_name(settings)
                 reject_unsupported_foxhis_multi_scripts(settings)
             from pms_subtasks import run_pms_subtasks
-            run_pms_subtasks(resolved_specs, settings, status, result, py, base_dir, log_path, sys.modules[__name__])
+            run_pms_subtasks(resolved_specs, settings, status, result, py, base_dir, log_path,
+                             sys.modules[__name__], check_separately=check_separately)
         else:
             for index, (item_platform, script, extra_args) in enumerate(resolved_specs):
                 if index:

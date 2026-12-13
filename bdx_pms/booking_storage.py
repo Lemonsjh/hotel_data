@@ -8,6 +8,7 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 from bdx_pms.storage import SOURCE
+from bdx_pms.report_storage import transaction, insert_rows
 
 TABLE = "jd01_booking_detail"
 RETENTION_DAYS = 90
@@ -55,48 +56,13 @@ def sync_mysql(rows: list[dict], hotel_id: str, windows: list[tuple[date, date]]
     scope = "hotel_id=%s AND source_platform=%s AND arrival_time >= %s AND arrival_time < %s"
     args = (hotel_id, source, datetime.combine(start_day, time.min),
             datetime.combine(last_day + timedelta(days=1), time.min))
-    owns = connection is None
-    if owns:
-        from ota_mysql_writer import connect_mysql
-        connection = connect_mysql()
-    try:
-        with connection.cursor() as cursor:
-            cursor.execute(f"SELECT snapshot_time FROM `{TABLE}` WHERE {scope} "
-                           "AND snapshot_time > %s LIMIT 1 FOR UPDATE", (*args, snapshot))
-            if cursor.fetchone():
-                raise ValueError(f"{source} JD01 已有更新的批次，本轮保留原数据")
-            records = []
-            if rows:
-                cursor.execute(
-                    "SELECT source_room_type_name, room_type_id FROM hotel_room_type_mapping "
-                    "WHERE hotel_id=%s AND source_platform=%s AND is_active=1 AND source_product_id=''",
-                    (hotel_id, mapping_platform),
-                )
-                aliases = {}
-                for alias in cursor.fetchall():
-                    name, room_id = ((alias["source_room_type_name"], alias["room_type_id"])
-                                     if isinstance(alias, dict) else alias)
-                    if name and room_id:
-                        aliases.setdefault(name, set()).add(room_id)
-                for row in rows:
-                    matches = aliases.get(row.get("room_type_name"), set())
-                    record = {column: row.get(column) for column in COLUMNS}
-                    record["room_type_id"] = next(iter(matches)) if len(matches) == 1 else None
-                    records.append(record)
-            cursor.execute(f"DELETE FROM `{TABLE}` WHERE {scope}", args)
-            if records:
-                cursor.executemany(
-                    f"INSERT INTO `{TABLE}` ({', '.join(COLUMNS)}) "
-                    f"VALUES ({', '.join('%(' + column + ')s' for column in COLUMNS)})",
-                    records,
-                )
-            cutoff = datetime.combine(today - timedelta(days=RETENTION_DAYS - 1), time.min)
-            cursor.execute(f"DELETE FROM `{TABLE}` WHERE hotel_id=%s AND source_platform=%s AND arrival_time < %s",
-                           (hotel_id, source, cutoff))
-        connection.commit()
-    except Exception:
-        connection.rollback()
-        raise
-    finally:
-        if owns:
-            connection.close()
+    with transaction(connection) as cur:
+        cur.execute(f"SELECT snapshot_time FROM `{TABLE}` WHERE {scope} "
+                       "AND snapshot_time > %s LIMIT 1 FOR UPDATE", (*args, snapshot))
+        if cur.fetchone():
+            raise ValueError(f"{source} JD01 已有更新的批次，本轮保留原数据")
+        cur.execute(f"DELETE FROM `{TABLE}` WHERE {scope}", args)
+        insert_rows(cur, TABLE, COLUMNS, rows, mapping_platform)
+        cutoff = datetime.combine(today - timedelta(days=RETENTION_DAYS - 1), time.min)
+        cur.execute(f"DELETE FROM `{TABLE}` WHERE hotel_id=%s AND source_platform=%s AND arrival_time < %s",
+                       (hotel_id, source, cutoff))
