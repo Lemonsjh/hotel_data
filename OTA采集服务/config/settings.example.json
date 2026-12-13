@@ -133,6 +133,12 @@
     "password": "",
     "hotel_name": ""
   },
+  "xuanzhu": {
+    "enabled": false,
+    "hotel_name": "",
+    "hotel_code": "",
+    "cookie": ""
+  },
   "mysql": {
     "host": "127.0.0.1",
     "port": 3306,

@@ -25,9 +25,9 @@ def month_end(day: date) -> date:
     return day.replace(day=monthrange(day.year, day.month)[1])
 
 
-def collection_cutoffs(today: date, initialized: bool) -> list[date]:
+def collection_cutoffs(today: date, initialized: bool, *, anchor_on_yesterday=False) -> list[date]:
     yesterday = today - timedelta(days=1)
-    anchor = yesterday if initialized else today
+    anchor = yesterday if initialized or anchor_on_yesterday else today
     periods = []
     for offset in range(1 if initialized else 3):
         year, month_index = divmod(anchor.year * 12 + anchor.month - 1 - offset, 12)

@@ -18,6 +18,43 @@ from process_runner import ProcessResult
 
 
 class PmsProviderSelectionTests(TestCase):
+    def test_xuanzhu_selection_renders_login_and_dispatches_room_status(self):
+        import local_reset
+        import panel
+
+        settings = local_reset.default_settings()
+        with tempfile.TemporaryDirectory(dir=ROOT) as directory:
+            config = Path(directory) / 'settings.json'
+            runner.save_json(config, settings)
+            with patch.object(runner, 'CONFIG_PATH', config), \
+                 patch.object(panel.platform_login, 'read_status', return_value={'status': 'success'}):
+                client = panel.app.test_client()
+                response = client.post('/config', data={'pms_provider': 'xuanzhu', 'task.pms_fetch': 'on'})
+                self.assertEqual(response.status_code, 302)
+                settings = runner.load_settings()
+                html = client.get('/config').get_data(as_text=True)
+                settings['xuanzhu'].update(hotel_name='示例酒店', hotel_code='12345', cookie='session=private')
+                runner.save_json(config, settings)
+                identity = client.get('/api/platform-login/xuanzhu').get_json()['hotel_identity']
+
+        self.assertEqual(settings['pms']['provider'], 'xuanzhu')
+        self.assertIn('pms_fetch', runner.enabled_tasks(settings))
+        self.assertEqual(runner.task_specs('pms_fetch', settings), [
+            ('xuanzhu', 'xuanzhu_room_status.py', []), ('xuanzhu', 'xuanzhu_jd01.py', []),
+            ('xuanzhu', 'xuanzhu_jy01.py', []),
+            ('xuanzhu', 'xuanzhu_jl01.py', []), ('xuanzhu', 'xuanzhu_jy03.py', []),
+            ('xuanzhu', 'xuanzhu_jl11.py', []), ('xuanzhu', 'xuanzhu_rs01.py', []),
+            ('xuanzhu', 'xuanzhu_jd02.py', []),
+            ('xuanzhu', 'xuanzhu_ota_mapping.py', []),
+        ])
+        for platform, name, _args in runner.task_specs('pms_fetch', settings):
+            self.assertEqual(runner.script_path(settings, platform, name), ROOT / 'xuanzhu_pms' / name)
+            self.assertTrue((ROOT / 'xuanzhu_pms' / name).is_file())
+        self.assertEqual(runner.build_env(settings, 'xuanzhu')['XUANZHU_COOKIE'], 'session=private')
+        self.assertIn("value='xuanzhu' selected", html)
+        self.assertIn("formaction='/platform-login/xuanzhu'", html)
+        self.assertEqual(identity, {'hotel_name': '示例酒店', 'hotel_code': '12345'})
+
     def test_huiyun_client_discovery_never_saves_or_starts_the_client(self):
         import panel
         import huiyun_routes

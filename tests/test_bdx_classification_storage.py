@@ -40,3 +40,17 @@ class ClassificationStorageTests(unittest.TestCase):
         storage.sync_mysql([current], db)
         self.assertCountEqual(db.db.execute(f"SELECT source_platform,snapshot_date FROM {storage.TABLE}").fetchall(),
                               [(storage.SOURCE, str(today.date())), ("PMS（美团）", str(yesterday.date()))])
+
+    def test_writer_with_xuanzhu_uses_its_own_alias_and_replaces_its_snapshot(self):
+        today = datetime(2026, 12, 2, 16)
+        source = "PMS（选住）"
+        current = self.row(today, source=source)
+        db = ClassificationDatabase(storage.TABLE, current)
+        self.addCleanup(db.db.close)
+        db.seed(storage.TABLE, self.row(today - timedelta(days=1), source=source))
+        db.db.executemany("INSERT INTO hotel_room_type_mapping VALUES (?, ?, 1, '', ?, ?)",
+                          [("demo", "pms_bdx", "示例房型", "bdx"), ("demo", "pms_xuanzhu", "示例房型", "选住ID")])
+        db.commit()
+        storage.sync_mysql([current], db, source=source, mapping_platform="pms_xuanzhu")
+        self.assertEqual(db.db.execute(f"SELECT source_platform,room_type_id FROM {storage.TABLE}").fetchall(),
+                         [(source, "选住ID")])

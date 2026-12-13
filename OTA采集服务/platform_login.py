@@ -19,6 +19,7 @@ from ota_login_alerts import record_verified_login
 from login_diagnostics import LoginDiagnostics
 from promotion_login_cookie import watch_promotion_cookie
 from hotel_name_probe import probe as probe_hotel
+from xuanzhu_pms import xuanzhu_login
 
 
 MEITUAN_CODE_DIR = runner.PROJECT_ROOT / "美团OTA数据采集代码"
@@ -48,6 +49,12 @@ PLATFORMS = {
     "meituan_pms": {
         "label": "美团 PMS",
         "url": "https://pms.meituan.com/#qk-reception-prediction",
+    },
+    "xuanzhu": {
+        "label": "选住 PMS",
+        "url": xuanzhu_login.HOME_URL,
+        "login_url": xuanzhu_login.LOGIN_URL,
+        "protected_url_prefix": xuanzhu_login.HOME_URL,
     },
 }
 STATE_DIR = runner.ROOT / "state"
@@ -296,6 +303,10 @@ def wait_for_auth(context: Any, platform: str, required: set[str], message: str)
                 active_page = pages[-1]
                 active_url = active_page.url.lower()
                 expected_url = str(PLATFORMS[platform].get("protected_url_prefix") or "").lower()
+                if platform == "xuanzhu":
+                    home = next((page for page in reversed(pages) if page.url.lower().startswith(expected_url)), None)
+                    if home is not None:
+                        return home
                 if expected_url and active_url.startswith(expected_url):
                     return active_page
                 if required and "login" not in active_url and "passport" not in active_url:
@@ -383,7 +394,7 @@ def initial_login_url(platform: str, had_session: bool) -> str:
     return info.get("login_url", info["url"]) if not had_session else info["url"]
 
 
-def save_cookies(platform: str, context: Any) -> int:
+def save_cookies(platform: str, context: Any, *, identity: dict[str, str] | None = None) -> int:
     settings = runner.load_settings()
     section = settings.setdefault(platform, {})
     if platform == "meituan":
@@ -393,6 +404,10 @@ def save_cookies(platform: str, context: Any) -> int:
     else:
         section["cookie"] = cookie_header(context, PLATFORMS[platform]["url"])
         count = len(cookie_names(context))
+    if identity is not None:
+        if not section["cookie"]:
+            raise RuntimeError("选住单店后台未返回有效登录会话")
+        section.update(identity)
     if platform == "meituan":
         save_login_session(context, section["me_cookie"], section["eb_cookie"])
     runner.save_json(runner.CONFIG_PATH, settings)
@@ -473,6 +488,8 @@ def run(platform: str, switch_account: bool = False) -> int:
                 else ({"usertoken", "usersign"} if platform == "ctrip" else set())
             )
             had_session = required_cookies.issubset(cookie_names(context))
+            if platform == "xuanzhu":
+                had_session = bool(cookie_header(context, info["url"]))
             if switch_account:
                 context.clear_cookies()
                 had_session = False
@@ -501,13 +518,14 @@ def run(platform: str, switch_account: bool = False) -> int:
                 navigate(page, protected_url)
             validate_protected_page(page, platform)
             diagnostic.phase("saving")
-            count = save_cookies(platform, context)
+            identity = xuanzhu_login.hotel_identity(page) if platform == "xuanzhu" else None
+            count = save_cookies(platform, context, identity=identity) if identity else save_cookies(platform, context)
             diagnostic.finish("success")
-            refresh_identity = switch_account or not had_session
+            refresh_identity = identity is None and (switch_account or not had_session)
             write_status(
                 platform,
                 "success",
-                f"{info['label']}Cookie已自动保存",
+                f"{info['label']}已登录 · {identity['hotel_name']}" if identity else f"{info['label']}Cookie已自动保存",
                 cookie_count=count,
                 completed_at=now_text(),
             )
@@ -517,7 +535,7 @@ def run(platform: str, switch_account: bool = False) -> int:
                     write_status(platform, "success", "美团推广后台 Cookie 已自动更新", completed_at=now_text())
                 with watch_promotion_cookie(context, cookie_header, promotion_saved):
                     keep_open(context, platform)
-            elif had_session:
+            elif had_session and platform != "xuanzhu":
                 keep_open(context, platform)
             else:
                 time.sleep(3)

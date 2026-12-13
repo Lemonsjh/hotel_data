@@ -185,7 +185,11 @@ class PMSRunnerTests(unittest.TestCase):
         for platform, name, report in (("yolo", "yolo_jy03_data.py", "jy03"),
                                        ("foxhis", "foxhis_jy03_data.py", "jy03"),
                                        ("bdx", "monthly_report.py", "jy03"),
-                                       ("bdx", "guest_report.py", "jd02")):
+                                       ("bdx", "guest_report.py", "jd02"),
+                                       ("xuanzhu", "xuanzhu_jy01.py", "jy01"),
+                                       ("xuanzhu", "xuanzhu_jl01.py", "jl01"),
+                                       ("xuanzhu", "xuanzhu_jy03.py", "jy03"),
+                                       ("xuanzhu", "xuanzhu_jl11.py", "jl11")):
             with self.subTest(platform=platform, report=report):
                 self.settings["pms"]["provider"] = platform
                 self.settings[platform] = {"enabled": True}

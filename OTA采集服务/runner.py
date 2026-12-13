@@ -152,6 +152,7 @@ def load_settings() -> dict[str, Any]:
     for key, defaults in (("foxhis", pms_providers.FOXHIS_DEFAULTS),
                           ("huiyun", pms_providers.HUIYUN_DEFAULTS),
                           ("bdx", pms_providers.BDX_DEFAULTS),
+                          ("xuanzhu", pms_providers.XUANZHU_DEFAULTS),
                           ("yolo", pms_providers.YOLO_DEFAULTS),
                           ("rezen", pms_providers.REZEN_DEFAULTS),
                           ("meituan_rezen", pms_providers.DUAL_DEFAULTS)):
@@ -492,6 +493,11 @@ def build_env(settings: dict[str, Any], platform: str | None = None) -> dict[str
         for key in ("hotel_code", "username", "hotel_name"):
             env[f"BDX_PMS_{key.upper()}"] = str(config.get(key) or "").strip()
         env["BDX_PMS_PASSWORD"] = str(config.get("password") or "")
+    if platform == "xuanzhu":
+        config = settings.get("xuanzhu") or {}
+        env["XUANZHU_COOKIE"] = str(config.get("cookie") or "").strip()
+        env["XUANZHU_HOTEL_CODE"] = str(config.get("hotel_code") or "").strip()
+        env["XUANZHU_HOTEL_NAME"] = str(config.get("hotel_name") or "").strip()
     if platform in {"rezen", "meituan_rezen"}:
         config = settings.get("rezen") or {}
         env["HOTEL_ID"] = internal_hotel_id(settings)
@@ -742,7 +748,7 @@ def first_error_line(output: str) -> str:
 
 
 def enrich_room_type_ids(name: str, settings: dict[str, Any], log_path: Path) -> None:
-    if name == "pms_fetch" and active_pms_provider(settings) in {"meituan_pms", "huiyun", "rezen", "meituan_rezen", "bdx"}:
+    if name == "pms_fetch" and active_pms_provider(settings) in {"meituan_pms", "huiyun", "rezen", "meituan_rezen", "bdx", "xuanzhu"}:
         return  # 这些平台在各自写入器中精确映射。
     try:
         product_message = ""

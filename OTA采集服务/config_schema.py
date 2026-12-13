@@ -345,6 +345,7 @@ CONFIG_SECTIONS = [
             ("bdx.password", "密码", True, False),
         ],
     },
+    {"key": "xuanzhu", "title": "PMS（选住）", "fields": []},
 ]
 
 NUMBER_FIELDS = {

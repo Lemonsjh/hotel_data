@@ -1,4 +1,4 @@
-"""北斗星 JD01 按预计入住日期刷新并保留历史。"""
+"""北斗星、选住 JD01 按预计入住日期刷新并保留历史。"""
 from __future__ import annotations
 
 import hashlib
@@ -26,34 +26,34 @@ def booking_windows(today: date, initial: bool) -> list[tuple[date, date]]:
     return [(today, last)]
 
 
-def initial_marker(hotel_id: str, hotel_code: str) -> Path:
+def initial_marker(hotel_id: str, hotel_code: str, *, provider="bdx") -> Path:
     destination = [os.getenv(key, "") for key in (
         "HOTEL_OTA_MYSQL_HOST", "HOTEL_OTA_MYSQL_PORT", "HOTEL_OTA_MYSQL_DATABASE",
     )]
     key = hashlib.sha256(json.dumps([*destination, hotel_id, hotel_code]).encode()).hexdigest()
     output = Path(os.getenv("HOTEL_OTA_OUTPUT_DIR") or Path(__file__).resolve().parents[1] / "OTA数据")
-    return output / "bdx_pms" / f"jd01_initial_{key}.done"
+    return output / f"{provider}_pms" / f"jd01_initial_{key}.done"
 
 
 def sync_mysql(rows: list[dict], hotel_id: str, windows: list[tuple[date, date]],
-               snapshot: datetime, connection=None) -> None:
+               snapshot: datetime, connection=None, *, source=SOURCE, mapping_platform="pms_bdx") -> None:
     """Replace the surveyed window after both source queries have succeeded."""
     today = snapshot.date()
     windows = list(windows)
     if not hotel_id or windows not in (booking_windows(today, True), booking_windows(today, False)):
-        raise ValueError("北斗星 JD01 入库的酒店或入住日期窗口无效")
+        raise ValueError(f"{source} JD01 入库的酒店或入住日期窗口无效")
     start_day, last_day = windows[0][0], windows[-1][1]
     if any(
-        row.get("hotel_id") != hotel_id or row.get("source_platform") != SOURCE
+        row.get("hotel_id") != hotel_id or row.get("source_platform") != source
         or row.get("snapshot_time") != snapshot or not row.get("order_id")
         or not isinstance(row.get("arrival_time"), datetime)
         or not start_day <= row["arrival_time"].date() <= last_day
         for row in rows
     ):
-        raise ValueError("北斗星 JD01 预订明细的酒店、来源或入住日期不符")
+        raise ValueError(f"{source} JD01 预订明细的酒店、来源或入住日期不符")
 
     scope = "hotel_id=%s AND source_platform=%s AND arrival_time >= %s AND arrival_time < %s"
-    args = (hotel_id, SOURCE, datetime.combine(start_day, time.min),
+    args = (hotel_id, source, datetime.combine(start_day, time.min),
             datetime.combine(last_day + timedelta(days=1), time.min))
     owns = connection is None
     if owns:
@@ -64,13 +64,13 @@ def sync_mysql(rows: list[dict], hotel_id: str, windows: list[tuple[date, date]]
             cursor.execute(f"SELECT snapshot_time FROM `{TABLE}` WHERE {scope} "
                            "AND snapshot_time > %s LIMIT 1 FOR UPDATE", (*args, snapshot))
             if cursor.fetchone():
-                raise ValueError("北斗星 JD01 已有更新的批次，本轮保留原数据")
+                raise ValueError(f"{source} JD01 已有更新的批次，本轮保留原数据")
             records = []
             if rows:
                 cursor.execute(
                     "SELECT source_room_type_name, room_type_id FROM hotel_room_type_mapping "
-                    "WHERE hotel_id=%s AND source_platform='pms_bdx' AND is_active=1 AND source_product_id=''",
-                    (hotel_id,),
+                    "WHERE hotel_id=%s AND source_platform=%s AND is_active=1 AND source_product_id=''",
+                    (hotel_id, mapping_platform),
                 )
                 aliases = {}
                 for alias in cursor.fetchall():
@@ -92,7 +92,7 @@ def sync_mysql(rows: list[dict], hotel_id: str, windows: list[tuple[date, date]]
                 )
             cutoff = datetime.combine(today - timedelta(days=RETENTION_DAYS - 1), time.min)
             cursor.execute(f"DELETE FROM `{TABLE}` WHERE hotel_id=%s AND source_platform=%s AND arrival_time < %s",
-                           (hotel_id, SOURCE, cutoff))
+                           (hotel_id, source, cutoff))
         connection.commit()
     except Exception:
         connection.rollback()

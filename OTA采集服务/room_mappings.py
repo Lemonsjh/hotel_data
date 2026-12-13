@@ -9,6 +9,7 @@ from flask import redirect, request
 import room_mapping_store as store
 import room_type_enrichment
 import runner
+import xuanzhu_mapping_view as direct_mapping
 
 
 def esc(value: Any) -> str:
@@ -215,7 +216,7 @@ def _render_rows(groups: list[dict[str, Any]]) -> str:
 
 
 def _render_page(
-    page_func, mapping_rows, item, pms_names, meituan_names, ctrip_names, editing, sides=None
+    page_func, mapping_rows, item, pms_names, meituan_names, ctrip_names, editing, sides=None, direct=""
 ) -> str:
     messages = ""
     if request.args.get("notice"):
@@ -224,6 +225,7 @@ def _render_page(
         messages += f"<div class='warning'>{esc(request.args['error'])}</div>"
     body = f"""
     {messages}
+    {direct}
     {_render_form(item, pms_names, meituan_names, ctrip_names, editing, sides)}
     <section class="panel">
       <div class="panel-heading">
@@ -245,12 +247,27 @@ def register(app, page_func) -> None:
     @app.get("/room-mappings")
     def room_mappings_page() -> str:
         settings = runner.load_settings()
+        direct = ""
         try:
+            snapshots = {}
+            if runner.active_pms_provider(settings) == "xuanzhu":
+                snapshots = direct_mapping.load(settings)
+                direct = direct_mapping.render(snapshots)
             mapping_rows = store.list_pms_mapping_rows(settings)
             pms_hotels, pms_names, meituan_names, ctrip_names = store.room_options(settings)
             sides = store.side_room_options(settings)
             hotel_id = str(request.args.get("hotel_id", "")).strip()
             room_id = str(request.args.get("edit", "")).strip()
+            selected = direct_mapping.selected_binding(snapshots, request.args)
+            if selected and not room_id:
+                hotel_id = runner.internal_hotel_id(settings, "xuanzhu")
+                pms_name = selected[1]["pms_room_type_name"]
+                existing = {row["room_type_id"] for row in mapping_rows
+                            if row["hotel_id"] == hotel_id and row["pms_room_type_name"] == pms_name}
+                if len(existing) == 1:
+                    room_id = next(iter(existing))
+                elif existing:
+                    selected = None
             item = store.get_group(settings, hotel_id, room_id) if hotel_id and room_id else None
             editing = item is not None
             default = store.defaults(settings)
@@ -264,6 +281,10 @@ def register(app, page_func) -> None:
                 )
                 if not item.get(store.PMS_ALIASES_FIELD) and item.get("pms_room_type_name"):
                     item[store.PMS_ALIASES_FIELD] = [item["pms_room_type_name"]]
+            if selected and (not item or selected[1]["pms_room_type_name"] in item[store.PMS_ALIASES_FIELD]):
+                target = item or default
+                direct_mapping.suggest(target, snapshots, selected)
+                pms_names = list(dict.fromkeys([*pms_names, target["pms_room_type_name"]]))
             return _render_page(
                 page_func,
                 mapping_rows,
@@ -273,10 +294,29 @@ def register(app, page_func) -> None:
                 ctrip_names,
                 editing,
                 sides,
+                direct,
             )
         except Exception as exc:
             body = f"<section class='panel'><div class='warning'>{esc(store.error_message(exc))}</div></section>"
-            return page_func("房型映射", body, "room_mappings")
+            return page_func("房型映射", direct + body, "room_mappings")
+
+    @app.post("/room-mappings/xuanzhu/refresh")
+    def room_mappings_xuanzhu_refresh():
+        settings = runner.load_settings()
+        if runner.active_pms_provider(settings) != "xuanzhu":
+            return _back(error="当前 PMS 平台不是选住")
+        try:
+            updated, errors, stats = direct_mapping.refresh(settings)
+        except Exception as exc:
+            return _back(error=store.error_message(exc))
+        messages = {}
+        if updated:
+            messages["notice"] = "直连映射已更新，" + "，".join(f"{label} {count} 条" for label, count in updated.items())
+        if stats.get("aliases"):
+            messages["notice"] = "，".join(filter(None, (messages.get("notice"), f"新增 {stats['aliases']} 个统一房型")))
+        if errors:
+            messages["error"] = "；".join(f"{label}保留旧快照：{error}" for label, error in errors.items())
+        return _back(**messages)
 
     @app.post("/room-mappings/save")
     def room_mappings_save():

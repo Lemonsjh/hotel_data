@@ -665,6 +665,16 @@ CREATE TABLE IF NOT EXISTS `hotel_room_type_mapping` (
   KEY `idx_source_room` (`source_platform`,`source_room_type_name`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='酒店房型与平台商品统一映射表';
 
+-- Table: xuanzhu_ota_room_mapping_snapshot
+CREATE TABLE IF NOT EXISTS `xuanzhu_ota_room_mapping_snapshot` (
+  `hotel_id` varchar(100) NOT NULL,
+  `channel` varchar(16) NOT NULL,
+  `hotel_code` varchar(64) NOT NULL COMMENT '已核对的选住门店编号',
+  `snapshot_time` datetime(6) NOT NULL COMMENT '北京时间',
+  `bindings` json NOT NULL COMMENT '该渠道本批次全部已绑定的房型，空数组表示没有已绑定房型',
+  PRIMARY KEY (`hotel_id`,`channel`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='选住 OTA 直连房型绑定最新快照';
+
 -- Table: jd01_booking_detail
 CREATE TABLE IF NOT EXISTS `jd01_booking_detail` (
   `id` bigint NOT NULL AUTO_INCREMENT,

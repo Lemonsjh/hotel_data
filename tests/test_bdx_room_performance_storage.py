@@ -74,3 +74,13 @@ class RoomPerformanceStorageTests(unittest.TestCase):
                 storage.sync_mysql([self.row(self.yesterday, snapshot_time=stamp)], self.db)
         saved = self.db.db.execute(f"SELECT snapshot_time FROM `{storage.TABLE}`").fetchall()
         self.assertEqual(saved, [(stamp.isoformat(sep=" "),)])
+
+    def test_shared_writer_uses_selected_pms_mapping_source(self):
+        self.db.db.executemany("INSERT INTO hotel_room_type_mapping VALUES (?, ?, 1, '', ?, ?)",
+                               [("test", "pms_bdx", "King", "bdx"), ("test", "pms_xuanzhu", "King", "xz")])
+        self.db.commit()
+        source = "PMS（选住）"
+        storage.sync_mysql([self.row(self.yesterday, source_platform=source)], self.db,
+                           source=source, mapping_platform="pms_xuanzhu")
+        result = self.db.db.execute(f"SELECT source_platform,room_type_id FROM `{storage.TABLE}`").fetchall()
+        self.assertEqual(result, [(source, "xz")])

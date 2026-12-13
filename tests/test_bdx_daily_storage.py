@@ -73,6 +73,14 @@ class DailyStorageTests(unittest.TestCase):
         amounts = self.db.db.execute(f"SELECT room_revenue FROM `{storage.TABLE}`").fetchall()
         self.assertCountEqual(amounts, [(str(revenue),) for revenue in (2, 3, 5, 6, 7, 210)])
 
+    def test_shared_writer_keeps_each_source_separate(self):
+        source = "PMS（选住）"
+        self.seed(self.yesterday)
+        self.assertFalse(storage.has_history(self.db, "hotel", source=source))
+        storage.sync_mysql([self.row(self.yesterday, source_platform=source)], self.db, source=source)
+        self.assertTrue(storage.has_history(self.db, "hotel", source=source))
+        self.assertEqual(len(self.db.contents(storage.TABLE)), 2)
+
     def test_prefix_collision_stale_batch_and_insert_failure_preserve_rows(self):
         name = "酒" * 100
         newer = self.snapshot + timedelta(minutes=1)

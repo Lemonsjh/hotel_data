@@ -23,6 +23,8 @@ DAILY_SCRIPTS = {
         "yolo_jy03_data.py", "yolo_jd02_data.py",
     },
     "foxhis": {"foxhis_jl01_data.py", "foxhis_jy01_data.py", "foxhis_jy03_data.py", "foxhis_jl11_data.py"},
+    "xuanzhu": {"xuanzhu_jy01.py", "xuanzhu_jl01.py", "xuanzhu_jy03.py", "xuanzhu_jl11.py",
+                "xuanzhu_rs01.py", "xuanzhu_jd02.py"},
 }
 SHANGHAI = timezone(timedelta(hours=8))
 RS01_START_HOUR = 5
@@ -32,6 +34,7 @@ RS01_SCRIPTS = {
     ("huiyun", "revenue_report.py"),
     ("meituan_pms", "revenue_report.py"),
     ("meituan_rezen", "revenue_report.py"),
+    ("xuanzhu", "xuanzhu_rs01.py"),
     BDX_RS01_SCRIPT,
 }
 # 北斗星首次逐日回补 30 天，每天需要查询多份报表。
@@ -48,6 +51,8 @@ def daily_state(api, platform, env):
         keys += ("YOLO_SERVER", "YOLO_DATABASE")
     if platform == "bdx":
         keys += ("BDX_PMS_HOTEL_CODE",)
+    if platform == "xuanzhu":
+        keys += ("XUANZHU_HOTEL_CODE",)
     if platform == "pms":
         keys += ("PMS_USERNAME", "PMS_LOGIN_BASE_URL")
     if platform == "foxhis":
@@ -119,7 +124,7 @@ def run_pms_subtasks(specs, settings, status, result, python, base_dir, log_path
             child["return_code"] = completed.return_code
             if completed.return_code:
                 raise RuntimeError(api.first_error_line(completed.output_tail) or f"return_code={completed.return_code}")
-            if platform in {"yolo", "foxhis", "bdx", "meituan_rezen"} and any(
+            if platform in {"yolo", "foxhis", "bdx", "meituan_rezen", "xuanzhu"} and any(
                 line.startswith("SKIP [") for line in completed.output_tail.splitlines()
             ):
                 child["status"] = "skipped"

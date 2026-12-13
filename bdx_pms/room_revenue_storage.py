@@ -19,10 +19,10 @@ COLUMNS = (
 ROW_KEY = ("order_id", "business_date", "room_no", "charge_subject", "source_payment_id")
 
 
-def has_history(connection, hotel_id: str) -> bool:
+def has_history(connection, hotel_id: str, *, source=SOURCE) -> bool:
     try:
         with connection.cursor() as cur:
-            cur.execute(f"SELECT 1 FROM `{TABLE}` WHERE hotel_id=%s AND source_platform=%s LIMIT 1", (hotel_id, SOURCE))
+            cur.execute(f"SELECT 1 FROM `{TABLE}` WHERE hotel_id=%s AND source_platform=%s LIMIT 1", (hotel_id, source))
             return cur.fetchone() is not None
     except pymysql.MySQLError as exc:
         if exc.args and exc.args[0] == 1146:
@@ -30,24 +30,26 @@ def has_history(connection, hotel_id: str) -> bool:
         raise
 
 
-def sync_mysql(rows: list[dict], hotel_id: str, snapshot: datetime, *, initialized: bool, connection=None) -> None:
+def sync_mysql(rows: list[dict], hotel_id: str, snapshot: datetime, *, initialized: bool, connection=None,
+               source=SOURCE, mapping_platform="pms_bdx") -> None:
+    label = source.removeprefix("PMS（").removesuffix("）")
     if not hotel_id or not isinstance(snapshot, datetime):
-        raise ValueError("北斗星 RS01 缺少酒店或采集时间")
+        raise ValueError(f"{label} RS01 缺少酒店或采集时间")
     days = collection_dates(snapshot.date(), initialized)
     records = [{column: row.get(column) for column in COLUMNS} for row in rows]
     hotel_name = records[0]["hotel_name"] if records else None
     for record in records:
         if (
-            record["hotel_id"] != hotel_id or record["source_platform"] != SOURCE or not hotel_name
+            record["hotel_id"] != hotel_id or record["source_platform"] != source or not hotel_name
             or record["hotel_name"] != hotel_name or record["snapshot_time"] != snapshot
             or record["business_date"] not in days or not record["room_no"]
             or not record["charge_subject"] or record["room_fee"] is None
         ):
-            raise ValueError("北斗星 RS01 酒店、日期、科目或明细不符")
+            raise ValueError(f"{label} RS01 酒店、日期、科目或明细不符")
         record["order_id"] = record["order_id"] or ""
         record["source_payment_id"] = record["source_payment_id"] or ""
     if len({tuple(row[key] for key in ROW_KEY) for row in records}) != len(records):
-        raise ValueError("北斗星 RS01 房费明细唯一键重复")
+        raise ValueError(f"{label} RS01 房费明细唯一键重复")
 
     scope = "hotel_id=%s AND business_date BETWEEN %s AND %s"
     params = (hotel_id, days[0], days[-1])
@@ -59,15 +61,15 @@ def sync_mysql(rows: list[dict], hotel_id: str, snapshot: datetime, *, initializ
         with connection.cursor() as cur:
             cur.execute(f"SELECT source_platform, snapshot_time FROM `{TABLE}` WHERE {scope} FOR UPDATE", params)
             for existing in cur.fetchall():
-                source, stamp = ((existing["source_platform"], existing["snapshot_time"])
-                                 if isinstance(existing, dict) else existing)
-                if source != SOURCE or stamp > snapshot:
-                    raise ValueError("北斗星 RS01 目标营业日已有其他 PMS 或更新批次，保留原记录")
-            cur.execute(f"DELETE FROM `{TABLE}` WHERE {scope} AND source_platform=%s", (*params, SOURCE))
+                saved_source, stamp = ((existing["source_platform"], existing["snapshot_time"])
+                                       if isinstance(existing, dict) else existing)
+                if saved_source != source or stamp > snapshot:
+                    raise ValueError(f"{label} RS01 目标营业日已有其他 PMS 或更新批次，保留原记录")
+            cur.execute(f"DELETE FROM `{TABLE}` WHERE {scope} AND source_platform=%s", (*params, source))
             if records:
                 cur.execute("SELECT source_room_type_name, room_type_id FROM hotel_room_type_mapping "
-                            "WHERE hotel_id=%s AND source_platform='pms_bdx' AND is_active=1 AND source_product_id=''",
-                            (hotel_id,))
+                            "WHERE hotel_id=%s AND source_platform=%s AND is_active=1 AND source_product_id=''",
+                            (hotel_id, mapping_platform))
                 aliases = {}
                 for alias in cur.fetchall():
                     name, room_type_id = (
@@ -80,7 +82,7 @@ def sync_mysql(rows: list[dict], hotel_id: str, snapshot: datetime, *, initializ
                     record["room_type_id"] = next(iter(ids)) if len(ids) == 1 else None
                 cur.executemany(f"INSERT INTO `{TABLE}` ({', '.join(COLUMNS)}) "
                                 f"VALUES ({', '.join('%(' + column + ')s' for column in COLUMNS)})", records)
-            cleanup_history(cur, TABLE, hotel_id, SOURCE, snapshot)
+            cleanup_history(cur, TABLE, hotel_id, source, snapshot)
         connection.commit()
     except Exception:
         connection.rollback()

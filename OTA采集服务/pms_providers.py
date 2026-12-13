@@ -31,6 +31,7 @@ HUIYUN_DEFAULTS = {
     "client_path": "C:/CshisNetProgram/Main/MainShellApp.exe",
 }
 BDX_DEFAULTS = {"enabled": False, "hotel_code": "", "username": "", "password": "", "hotel_name": ""}
+XUANZHU_DEFAULTS = {"enabled": False, "hotel_name": "", "hotel_code": "", "cookie": ""}
 YOLO_DEFAULTS = {
     "enabled": False, "hotel_name": "", "username": "", "password": "",
     "code_dir": "yolo_pms", "cli_path": "",
@@ -202,6 +203,20 @@ PMS_PROVIDERS: dict[str, dict[str, Any]] = {
                     ("bdx", "daily_report.py", []), ("bdx", "monthly_report.py", []),
                     ("bdx", "revenue_report.py", []), ("bdx", "guest_report.py", [])],
         "probe_action": "", "channel": "http",
+    },
+    "xuanzhu": {
+        "label": "选住 PMS", "short_label": "选住 PMS",
+        "platform": "xuanzhu", "config_key": "xuanzhu", "card_key": "xuanzhu", "badge": "XUANZHU PMS",
+        "default_code_dir": "xuanzhu_pms", "cwd_from_script": False,
+        "entry_script": "", "entry_args": [], "scripts": [
+            ("xuanzhu", "xuanzhu_room_status.py", []), ("xuanzhu", "xuanzhu_jd01.py", []),
+            ("xuanzhu", "xuanzhu_jy01.py", []),
+            ("xuanzhu", "xuanzhu_jl01.py", []), ("xuanzhu", "xuanzhu_jy03.py", []),
+            ("xuanzhu", "xuanzhu_jl11.py", []), ("xuanzhu", "xuanzhu_rs01.py", []),
+            ("xuanzhu", "xuanzhu_jd02.py", []),
+            ("xuanzhu", "xuanzhu_ota_mapping.py", []),
+        ],
+        "probe_action": "", "channel": "http", "timeout_seconds": 120,
     },
     "rezen": {
         "label": "Rezen One", "short_label": "Rezen",

@@ -53,6 +53,7 @@ REPORT_TABLES = {
     'forecast': ('pms_room_type_forecast',),
     'room_status': ('pms_room_type_forecast', 'pms_room_type_hourly_status'),
     'channel_mapping': ('bypms_channel_unit_mapping_snapshot',),
+    'ota_mapping': ('xuanzhu_ota_room_mapping_snapshot',),
     'daily_report': ('jl01_room_type_performance_daily', 'jy01_hotel_statistics_daily'),
 }
 

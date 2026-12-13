@@ -27,30 +27,41 @@ def load_inputs(cur, hotel_id: str) -> tuple[list[dict], list[dict], dict[str, l
         (hotel_id,),
     )
     snapshot = list(cur.fetchall())
+    existing, goods = load_mapping_inputs(cur, hotel_id)
+    return snapshot, existing, goods
+
+
+def load_mapping_inputs(cur, hotel_id: str, *, optional_goods=False, lock=False):
     cur.execute(
         """SELECT room_type_id,room_type_name,pms_room_type_name,source_platform,
                   source_room_type_name,source_product_id,mapping_status,is_active,remark
-           FROM hotel_room_type_mapping WHERE hotel_id=%s""",
+           FROM hotel_room_type_mapping WHERE hotel_id=%s""" + (" FOR UPDATE" if lock else ""),
         (hotel_id,),
     )
     existing = list(cur.fetchall())
     goods: dict[str, list[dict]] = {}
     for platform, table in (("meituan", "meituan_ota_goods_price_mapping"),
                             ("ctrip", "ctrip_ota_goods_price_mapping")):
-        cur.execute(
-            f"""SELECT ota_room_type_id,room_type_name,ota_product_id,ota_product_name,
+        try:
+            cur.execute(
+                f"""SELECT ota_room_type_id,room_type_name,ota_product_id,ota_product_name,
                        {"rate_plan_name" if platform == "meituan" else "product_cipher"} AS extra,
                        {"is_hour_room" if platform == "ctrip" else "NULL"} AS is_hour_room,
                        {"price_editable_flag" if platform == "ctrip" else "NULL"} AS price_editable_flag
-                FROM `{table}` WHERE hotel_id=%s AND ota_room_type_id IS NOT NULL""",
-            (hotel_id,),
-        )
-        goods[platform] = list(cur.fetchall())
-    return snapshot, existing, goods
+                   FROM `{table}` WHERE hotel_id=%s AND ota_room_type_id IS NOT NULL""",
+                (hotel_id,),
+            )
+            goods[platform] = list(cur.fetchall())
+        except pymysql.ProgrammingError as exc:
+            if not optional_goods or not exc.args or exc.args[0] != 1146:
+                raise
+            goods[platform] = []
+    return existing, goods
 
 
 def build_plan(snapshot: list[dict], existing: list[dict], goods: dict[str, list[dict]],
-               master_types: dict[str, str]) -> dict[str, Any]:
+               master_types: dict[str, str], *, pms_platform="pms_bypms",
+               marker_prefix="BYPMS", reject_shared_names=False) -> dict[str, Any]:
     plan: dict[str, Any] = {"aliases": [], "bases": [], "renames": [], "products": [], "conflicts": []}
     by_unit: dict[tuple[str, str], list[dict]] = defaultdict(list)
     ids_by_master_name: dict[str, set[str]] = defaultdict(set)
@@ -75,15 +86,15 @@ def build_plan(snapshot: list[dict], existing: list[dict], goods: dict[str, list
         room_id = str(row["room_type_id"])
         source = str(row["source_platform"])
         name = str(row.get("source_room_type_name") or "")
-        if source == "pms_bypms" and row.get("source_product_id") == "":
+        if source == pms_platform and row.get("source_product_id") == "":
             aliases[name].add(room_id)
         if str(row.get("source_product_id") or ""):
             product_ids[(_logical_platform(source), str(row["source_product_id"]))].add(room_id)
         elif _logical_platform(source) in OTA_LABELS:
             base_names[(_logical_platform(source), name)].add(room_id)
-        if row.get("remark") and str(row["remark"]).startswith("BYPMS_AUTO:"):
+        if row.get("remark") and str(row["remark"]).startswith(f"{marker_prefix}_AUTO:"):
             markers[str(row["remark"])].append(row)
-        room_ids[room_id].add(name if source == "pms_bypms" else "")
+        room_ids[room_id].add(name if source == pms_platform else "")
 
     candidates: list[tuple[str, str, str, str, str, list[dict], str]] = []
     for (channel, unit_id), records in sorted(by_unit.items()):
@@ -112,7 +123,14 @@ def build_plan(snapshot: list[dict], existing: list[dict], goods: dict[str, list
             continue
         candidates.append((channel, unit_id, native_id, pms_name, ota_name, goods_rows, platform))
 
+    names_to_rooms = defaultdict(set)
+    for _, _, native_id, _, ota_name, _, platform in candidates:
+        names_to_rooms[(platform, ota_name)].add(native_id)
+
     for channel, unit_id, native_id, pms_name, ota_name, goods_rows, platform in candidates:
+        if reject_shared_names and len(names_to_rooms[(platform, ota_name)]) > 1:
+            plan["conflicts"].append((channel, unit_id, "ambiguous_ota_name"))
+            continue
         known_ids = aliases[pms_name]
         if len(known_ids) > 1:
             plan["conflicts"].append((channel, unit_id, "pms_name_conflict"))
@@ -121,12 +139,12 @@ def build_plan(snapshot: list[dict], existing: list[dict], goods: dict[str, list
         if not known_ids and room_id in room_ids:
             plan["conflicts"].append((channel, unit_id, "generated_id_conflict"))
             continue
-        alias_rows = [r for r in existing if r["source_platform"] == "pms_bypms"
+        alias_rows = [r for r in existing if r["source_platform"] == pms_platform
                       and r.get("source_product_id") == "" and r.get("source_room_type_name") == pms_name]
         if any(not r.get("is_active") or r.get("mapping_status") == "REJECTED" for r in alias_rows):
             plan["conflicts"].append((channel, unit_id, "disabled_pms_alias"))
             continue
-        marker = f"BYPMS_AUTO:{channel}:{unit_id}"
+        marker = f"{marker_prefix}_AUTO:{channel}:{unit_id}"
         prior = markers.get(marker, [])
         name_ids = base_names[(platform, ota_name)]
         if len(prior) > 1 or (prior and (not prior[0]["is_active"] or prior[0]["room_type_id"] != room_id)):
@@ -174,15 +192,16 @@ def build_plan(snapshot: list[dict], existing: list[dict], goods: dict[str, list
     return plan
 
 
-def apply_plan(cur, hotel_id: str, pms_hotel_name: str, ota_hotels: dict[str, str], plan: dict) -> None:
+def apply_plan(cur, hotel_id: str, pms_hotel_name: str, ota_hotels: dict[str, str], plan: dict, *,
+               pms_platform="pms_bypms", marker_prefix="BYPMS") -> None:
     for room_id, name, native_id in plan["aliases"]:
         cur.execute(
             """INSERT INTO hotel_room_type_mapping
                (hotel_id,pms_hotel_name,room_type_id,room_type_name,pms_room_type_name,
                 source_platform,source_room_type_name,source_product_id,mapping_status,
                 match_rule,match_confidence,remark)
-               VALUES (%s,%s,%s,%s,%s,'pms_bypms',%s,'','AUTO','ROOM_ID',1.00,%s)""",
-            (hotel_id, pms_hotel_name, room_id, name, name, name, f"BYPMS_AUTO_ROOM:{native_id}"),
+               VALUES (%s,%s,%s,%s,%s,%s,%s,'','AUTO','ROOM_ID',1.00,%s)""",
+            (hotel_id, pms_hotel_name, room_id, name, name, pms_platform, name, f"{marker_prefix}_AUTO_ROOM:{native_id}"),
         )
     for old_name, new_name, platform, room_id, marker in plan["renames"]:
         cur.execute(
@@ -217,7 +236,7 @@ def apply_plan(cur, hotel_id: str, pms_hotel_name: str, ota_hotels: dict[str, st
              ota_hotels.get(platform, ""), ota_name, ota_name,
              product_id, product_name, str(good.get("extra") or "") if platform == "meituan" else "",
              str(good.get("extra") or "")[:255] if platform == "ctrip" else "",
-             good.get("price_editable_flag"), int(hour_room), f"BYPMS_AUTO_PRODUCT:{platform}:{product_id}"),
+             good.get("price_editable_flag"), int(hour_room), f"{marker_prefix}_AUTO_PRODUCT:{platform}:{product_id}"),
         )
 
 

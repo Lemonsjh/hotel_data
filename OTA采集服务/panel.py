@@ -302,7 +302,7 @@ def config_section(settings: dict[str, Any], section: dict[str, Any]) -> str:
             "<button type='submit' class='secondary compact' formaction='/detect-hotel/ctrip'>识别酒店</button>"
             "</div>"
         )
-    elif section_key in {"bypms", "meituan_pms"}:
+    elif section_key in {"bypms", "meituan_pms", "xuanzhu"}:
         actions = (
             "<div class='config-actions'>"
             f"<button type='submit' class='compact' formaction='/platform-login/{section_key}'>打开Edge登录</button>"
@@ -359,12 +359,19 @@ def config_section(settings: dict[str, Any], section: dict[str, Any]) -> str:
             "<div class='field'><label for='bdx-hotel-name'>酒店名称</label>"
             f"<input id='bdx-hotel-name' type='text' value='{hotel_name}' readonly></div>"
         )
-    if section_key in {"meituan", "ctrip", "bypms", "meituan_pms"}:
+    if section_key == "xuanzhu":
+        for key, label in (("hotel_name", "酒店名称"), ("hotel_code", "门店编号")):
+            value = esc(get_path(settings, f"xuanzhu.{key}") or "")
+            regular.append(f"<div class='field'><label for='xuanzhu-{key}'>{label}</label>"
+                           f"<input id='xuanzhu-{key}' value='{value}' readonly></div>")
+    if section_key in {"meituan", "ctrip", "bypms", "meituan_pms", "xuanzhu"}:
         login = platform_login.read_status(section_key)
         state = str(login.get("status") or "never")
         state_class = {"success": "good", "failed": "danger", "waiting": "warn", "syncing": "warn", "starting": "warn"}.get(state, "idle")
         login_hint = ("使用专用 Edge 会话手动登录，Cookie 自动保存；遇到登录验证问题，可在高级参数中使用日常 Edge 手动填写 Cookie。"
                       if section_key == "meituan" else "使用可见Edge手动登录，Cookie自动保存；高级参数中仍可手动填写。")
+        if section_key == "xuanzhu":
+            login_hint = "在 Edge 登录单店后台，成功后自动识别门店。"
         login_html = (
             f"<div class='login-assistant' data-login-platform='{section_key}' "
             f"data-login-completed-at='{esc(login.get('completed_at') or '')}'>"
@@ -526,6 +533,14 @@ async function refreshLoginStates() {{
         }}
         box.dataset.loginCompletedAt = data.completed_at;
       }}
+      if (platform === 'xuanzhu' && data.status === 'success' &&
+          box.dataset.loginCompletedAt !== data.completed_at) {{
+        for (const key of ['hotel_name', 'hotel_code']) {{
+          const input = document.getElementById('xuanzhu-' + key);
+          if (input) input.value = data.hotel_identity?.[key] || '';
+        }}
+        box.dataset.loginCompletedAt = data.completed_at;
+      }}
     }} catch (_) {{}}
   }}
 }}
@@ -676,6 +691,9 @@ def platform_login_status(platform: str):
                 and runner.internal_hotel_id(settings) == data.get("hotel_id")):
             section = settings.get(platform) or {}
             identity = {key: str(section.get(key) or "") for key in ("hotel_name", "org_id")}
+    if platform == "xuanzhu" and data.get("status") == "success":
+        section = runner.load_settings().get(platform) or {}
+        identity = {key: str(section.get(key) or "") for key in ("hotel_name", "hotel_code")}
     return jsonify(
         {
             "status": data.get("status", "never"),
