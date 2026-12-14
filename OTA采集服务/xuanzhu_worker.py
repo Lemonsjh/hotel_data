@@ -18,14 +18,12 @@ def serve():
     with session_scope():
         for line in sys.stdin:
             module, args = json.loads(line)
-            started = time.monotonic()
             try:
                 report = importlib.import_module("xuanzhu_pms." + module)
                 code = report.main(args)
             except (Exception, SystemExit) as exc:
                 print(f"选住 {module} 执行异常（{type(exc).__name__}）")
                 code = 1
-            print(f"选住 {module} 耗时 {time.monotonic() - started:.2f} 秒")
             print(DONE + str(code), flush=True)
 
 
@@ -51,8 +49,13 @@ class ReportWorker:
                 self.close()
                 self.process, self.output, self.reader = start_process(
                     [python, "-u", str(Path(__file__).resolve())], cwd, env, interactive=True)
-            print(json.dumps([Path(script).stem, args]), file=self.process.stdin, flush=True)
+            started = time.monotonic()
+            module = Path(script).stem
+            print(json.dumps([module, args]), file=self.process.stdin, flush=True)
             result = read_result(self.process, self.output, self.reader, marker=DONE, **options)
+            # 耗时只写日志，避免成为状态页提取的最后一行错误。
+            with options["log_path"].open("a", encoding="utf-8") as log:
+                log.write(f"选住 {module} 耗时 {time.monotonic() - started:.2f} 秒\n")
             return result
         finally:
             if not result or result.return_code or any(s.startswith("SKIP [") for s in result.output_tail.splitlines()):

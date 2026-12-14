@@ -81,6 +81,8 @@ class SessionTests(unittest.TestCase):
                 failure = run()
                 self.assertEqual(failure.return_code, 1)
                 self.assertIn("请配置酒店", failure.output_tail)
+                self.assertNotIn("耗时", failure.output_tail)
+                self.assertIn("选住 xuanzhu_room_status 耗时", (Path(root) / "test.log").read_text("utf-8"))
                 self.assertIsNone(worker.process)
             finally:
                 worker.close()

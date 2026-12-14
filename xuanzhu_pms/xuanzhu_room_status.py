@@ -23,10 +23,8 @@ ADMIN = f"https://{ADMIN_HOST}"
 CASHIER = f"https://{CASHIER_HOST}"
 FORECAST_PATH = "/cashier/do/foomStatusForecast/getRoomForecastData"
 SUMMARY_IDS = {"QMD8888888888", "PQMD88", "AQMD88", "RQMD88", "RZQMD88"}
-FORECAST_FIELDS = {
-    "available_rooms": "titleAdmin1", "occupied_rooms": "titleAdmin2",
-    "room_revenue": "titleAdmin7", "adr": "titleAdmin8", "revpar": "titleAdmin10",
-}
+PRICE_FIELDS = {"room_revenue": "titleAdmin7", "adr": "titleAdmin8", "revpar": "titleAdmin10"}
+PRICE_SUMMARIES = {"PQMD88", "AQMD88", "RZQMD88"}
 
 class CashierLink(HTMLParser):
     def __init__(self):
@@ -122,15 +120,23 @@ def transform(payload, snapshot, hotel_id, hotel_name):
         raise ValueError("选住房类预测请求失败，或营业日与采集日期不符")
     resources, events = data.get("resourceList"), data.get("contentList")
     check(isinstance(resources, list) and isinstance(events, list), "选住房类预测未返回房型或当日明细")
-    by_type = {}
+    by_type, totals = {}, {}
     for event in events:
         check(isinstance(event, dict), "选住房类预测明细格式无效")
         code = str(event.get("resourceId") or "")
         if code in SUMMARY_IDS:
+            if code in PRICE_SUMMARIES and event.get("start") == day and event.get("end") == day:
+                totals[code] = event.get("title")
             continue
         if not code or event.get("start") != day or event.get("end") != day or code in by_type:
             raise ValueError("选住房类预测日期不符或房型重复")
         by_type[code] = event
+    # 全店零占用时，选住可能只返回全店金额汇总，省略所有房型的三个金额字段。
+    zero_prices = (
+        all(str(e.get("titleAdmin2")) == "0" and not any(k in e for k in PRICE_FIELDS.values())
+            for e in by_type.values())
+        and totals.keys() == PRICE_SUMMARIES and all(metric(v, k) == 0 for k, v in totals.items())
+    )
     rows = []
     for resource in resources:
         check(isinstance(resource, dict), "选住房型列表格式无效")
@@ -145,8 +151,10 @@ def transform(payload, snapshot, hotel_id, hotel_name):
             "stay_date": snapshot.date(), "room_type_name": name, "pms_room_type_id": code,
             "total_rooms": metric(resource.get("roomNum"), "roomNum", integer=True),
             "overbooking_rooms": None,
-            **{column: metric(event.get(field), field, integer=column.endswith("_rooms"))
-               for column, field in FORECAST_FIELDS.items()},
+            "available_rooms": metric(event.get("titleAdmin1"), "titleAdmin1", integer=True),
+            "occupied_rooms": metric(event.get("titleAdmin2"), "titleAdmin2", integer=True),
+            **{column: metric(0 if zero_prices else event.get(field), field)
+               for column, field in PRICE_FIELDS.items()},
         })
     total = metric(data.get("totalRoomNum"), "totalRoomNum", integer=True)
     check(rows and not by_type and sum(r["total_rooms"] for r in rows) == total, "选住房型明细不全或总房数与平台不一致")

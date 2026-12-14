@@ -35,6 +35,30 @@ class XuanzhuRoomStatusTests(unittest.TestCase):
         self.assertEqual(row['snapshot_hour'], self.snapshot.replace(minute=0))
         self.assertIsNone(row['overbooking_rooms'])
 
+    def zero_payload(self):
+        payload = self.payload()
+        events = payload['retdata']['contentList']
+        events[0] = dict(resourceId='101', start=self.day, end=self.day, titleAdmin1='3',
+                         titleAdmin2='0', titleAdmin5=1)
+        events[1:] = [dict(resourceId=key, start=self.day, end=self.day, title=value)
+                      for key, value in [('PQMD88', '0.0'), ('AQMD88', '0'), ('RZQMD88', '0.00')]]
+        return payload
+
+    def test_zero_occupancy_and_zero_totals_allow_omitted_prices(self):
+        row, = room.transform(self.zero_payload(), self.snapshot, 'test', '测试酒店')
+        self.assertEqual((row['total_rooms'], row['available_rooms'], row['occupied_rooms']), (4, 3, 0))
+        self.assertEqual((row['room_revenue'], row['adr'], row['revpar']), (0, 0, 0))
+
+    def test_missing_prices_require_unambiguous_same_day_zero_totals(self):
+        for index, changes in [(0, {'titleAdmin2': '1'}), (0, {'titleAdmin2': None}),
+                               (0, {'titleAdmin7': '0'}), (1, {'title': '80.0'}),
+                               (2, {'start': '2026-12-10'}), (3, {'resourceId': 'RQMD88'})]:
+            with self.subTest(changes=changes):
+                payload = self.zero_payload()
+                payload['retdata']['contentList'][index].update(changes)
+                with self.assertRaises(ValueError):
+                    room.transform(payload, self.snapshot, 'test', '测试酒店')
+
     def test_rejects_wrong_day_missing_financial_metric_and_incomplete_batch(self):
         for changes in ({'start': '2026-12-12'}, {'titleAdmin8': None}, {'resourceId': '102'}):
             with self.subTest(changes=changes):
