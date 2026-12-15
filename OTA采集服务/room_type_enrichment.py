@@ -280,7 +280,7 @@ def _update_active_pms_alias(cur, table: str, hotel_id: str, source_platform: st
                  MIN(room_type_id) AS room_type_id
           FROM hotel_room_type_mapping
           WHERE is_active=1 AND source_product_id='' AND source_room_type_name<>''
-            AND source_platform IN ('pms_byh','pms_bypms','pms_foxhis','pms_meituan','pms_huiyun','pms_rezen','pms_yolo','pms_bdx','pms_xuanzhu')
+            AND source_platform IN ('pms_byh','pms_bypms','pms_foxhis','pms_meituan','pms_huiyun','pms_rezen','pms_yolo','pms_bdx','pms_xuanzhu','pms_zhuzher')
           GROUP BY hotel_id, source_platform, source_room_type_name
           HAVING COUNT(DISTINCT room_type_id)=1
         ) m
@@ -304,8 +304,9 @@ def _update_active_pms_alias(cur, table: str, hotel_id: str, source_platform: st
            OR (t.source_platform='PMS（余乐通）' AND m.source_platform='pms_yolo')
            OR (t.source_platform='PMS（北斗星）' AND m.source_platform='pms_bdx')
            OR (t.source_platform='PMS（选住）' AND m.source_platform='pms_xuanzhu')
+           OR (t.source_platform='PMS（住哲云）' AND m.source_platform='pms_zhuzher')
            OR (t.source_platform NOT IN ('PMS（宝寓）','PMS（Foxhis）','PMS（美团）','PMS（慧云）','PMS（Rezen）',
-                                         'PMS（美团+Rezen）','PMS（余乐通）','PMS（北斗星）','PMS（选住）')
+                                         'PMS（美团+Rezen）','PMS（余乐通）','PMS（北斗星）','PMS（选住）','PMS（住哲云）')
                AND m.source_platform='pms_byh')
          )
         SET t.room_type_id=m.room_type_id
@@ -328,7 +329,7 @@ def _clear_mapping_scope(
     name_column = _name_column(table)
     hotel_ids = sorted(value for value in change["hotel_ids"] if value)
     room_ids = sorted(value for value in change["room_type_ids"] if value)
-    alias_platforms = (("pms_byh", "pms_bypms", "pms_foxhis", "pms_meituan", "pms_huiyun", "pms_rezen", "pms_yolo", "pms_bdx", "pms_xuanzhu")
+    alias_platforms = (("pms_byh", "pms_bypms", "pms_foxhis", "pms_meituan", "pms_huiyun", "pms_rezen", "pms_yolo", "pms_bdx", "pms_xuanzhu", "pms_zhuzher")
                        if platform == "pms_active" else (platform,))
     aliases = sorted(
         value for key in alias_platforms for value in change["aliases"].get(key, ()) if value

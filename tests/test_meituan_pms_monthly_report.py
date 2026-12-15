@@ -77,16 +77,62 @@ class MeituanPmsMonthlyReportTests(unittest.TestCase):
                "MEITUAN_PMS_ORG_ID": "123"}
         for stamp, month in [(datetime(2026, 12, 1), "2026-11"), (datetime(2027, 1, 1), "2026-12"),
                              (datetime(2027, 1, 2), "2027-01")]:
+            stamp = stamp.replace(hour=5)
             self.item["businessDateMonth"] = month
             with self.subTest(stamp=stamp), patch.dict(report.os.environ, env), \
                     patch.object(report, "now_shanghai", return_value=stamp), \
                     patch.object(report, "needs_initial_backfill", return_value=False), \
-                    patch.object(report, "request_json", return_value=self.payload) as request, \
+                    patch.object(report, "request_json", side_effect=[self.payload, self.months()]) as request, \
                     patch.object(report, "sync_mysql") as sync:
                 self.assertEqual(report.main([]), 0)
-                self.assertEqual(request.call_args.kwargs["json"]["year"], int(month[:4]))
+                self.assertEqual(request.call_args_list[0].kwargs["json"]["year"], int(month[:4]))
                 row, = sync.call_args.args[0]
                 self.assertEqual((row["period_month"], row["snapshot_time"]), (month, stamp))
+
+    def months(self, *months):
+        items = [dict(self.item, businessDateMonth=m) for m in months]
+        return {"code": 10000, "data": {"data": {"monthSummaryDetailList": items}}}
+
+    def test_standalone_windows(self):
+        targets = lambda stamp: report.target_months(stamp.date(), True)
+        self.assertEqual(targets(datetime(2026, 12, 15)),
+                         {f"2026-{i:02}" for i in range(1, 13)} | {"2025-10", "2025-11", "2025-12"})
+        self.assertEqual(targets(datetime(2027, 1, 1)), {"2026-12", "2025-12"})
+        self.assertEqual(targets(datetime(2027, 3, 1)), {"2027-01", "2027-02", "2026-01", "2026-02"})
+        self.assertEqual(report.target_months(self.now.date(), False), {"2026-10", "2025-10"})
+
+    def test_partial_prior_month_uses_complete_daily_totals(self):
+        days = [dict(self.item, businessDate=f"2025-10-0{i}", roomCount=10, nightRoomCount=i, roomRent=100)
+                for i in (1, 2)]
+        dates = {"startDate": "2025-10-01", "endDate": "2025-10-02"}
+        def collect(items):
+            daily = {"code": 10000, "data": {"variables": dates, "data": {"summaryDetailList": items}}}
+            replies = [self.months("2026-09", "2026-10"), self.months("2025-09", "2025-10"), daily]
+            with patch.object(report, "request_json", side_effect=replies) as req:
+                rows = report.collect("cookie", "hotel", "酒店", "123", initial=False,
+                                      snapshot=self.now.replace(day=3), session=MagicMock(), standalone=True)
+                self.assertEqual(req.call_args.kwargs["json"]["endDate"], dates["endDate"])
+                return rows
+        prior, current = collect(days)
+        self.assertEqual((prior["period_month"], current["period_month"]), ("2025-10", "2026-10"))
+        self.assertEqual((prior["room_count"], prior["room_nights"], prior["room_revenue"]), (20, 3, 200))
+        self.assertEqual((prior["occupancy_rate"], prior["adr"], prior["revpar"]), (15, Decimal("66.67"), 10))
+        self.assertEqual(collect([]), [current])
+        with self.assertRaisesRegex(ValueError, "日期不完整"):
+            collect(days[1:])
+
+    def test_first_of_month_uses_final_months_even_in_leap_year(self):
+        replies = [self.months("2025-01", "2025-02", "2025-03"), self.months("2024-02")]
+        with patch.object(report, "request_json", side_effect=replies):
+            rows = report.collect("cookie", "hotel", "酒店", "123", initial=False,
+                                  snapshot=datetime(2025, 3, 1, 5), session=MagicMock(), standalone=True)
+        self.assertEqual([r["period_month"] for r in rows], ["2024-02", "2025-02"])
+
+    def test_before_five_skips_before_database_access(self):
+        with patch.object(report, "now_shanghai", return_value=self.now.replace(hour=4)), \
+                patch.object(report, "needs_initial_backfill") as check:
+            self.assertEqual(report.main([]), 0)
+            check.assert_not_called()
 
     def test_initial_detection_uses_only_current_hotel_source_and_total_dimension(self):
         conn = MagicMock()

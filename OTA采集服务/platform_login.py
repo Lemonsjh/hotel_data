@@ -20,6 +20,7 @@ from login_diagnostics import LoginDiagnostics
 from promotion_login_cookie import watch_promotion_cookie
 from hotel_name_probe import probe as probe_hotel
 from xuanzhu_pms import xuanzhu_login
+from zhuzher_pms import manual_login as zhuzher_login
 
 
 MEITUAN_CODE_DIR = runner.PROJECT_ROOT / "美团OTA数据采集代码"
@@ -55,6 +56,11 @@ PLATFORMS = {
         "url": xuanzhu_login.HOME_URL,
         "login_url": xuanzhu_login.LOGIN_URL,
         "protected_url_prefix": xuanzhu_login.HOME_URL,
+    },
+    "zhuzher": {
+        "label": "住哲云 PMS",
+        "url": zhuzher_login.HOME_URL,
+        "login_url": zhuzher_login.LOGIN_URL,
     },
 }
 STATE_DIR = runner.ROOT / "state"
@@ -301,6 +307,8 @@ def wait_for_auth(context: Any, platform: str, required: set[str], message: str)
             pages = context.pages
             if required.issubset(cookie_names(context)) and pages:
                 active_page = pages[-1]
+                if platform == "zhuzher" and zhuzher_login.at_front_desk(active_page):
+                    return active_page
                 active_url = active_page.url.lower()
                 expected_url = str(PLATFORMS[platform].get("protected_url_prefix") or "").lower()
                 if platform == "xuanzhu":
@@ -376,10 +384,10 @@ def refresh_hotel_settings(platform: str) -> dict[str, Any]:
 
 
 def initial_login_page(context: Any, platform: str) -> Any:
-    """Keep Ctrip login focused on one fresh tab instead of restored profile tabs."""
+    """携程和住哲云不使用浏览器恢复的其他标签页判断登录成功。"""
     pages = list(context.pages)
     page = pages[0] if pages else context.new_page()
-    if platform != "ctrip":
+    if platform not in {"ctrip", "zhuzher"}:
         return page
     for stale_page in pages[1:]:
         try:
@@ -394,7 +402,8 @@ def initial_login_url(platform: str, had_session: bool) -> str:
     return info.get("login_url", info["url"]) if not had_session else info["url"]
 
 
-def save_cookies(platform: str, context: Any, *, identity: dict[str, str] | None = None) -> int:
+def save_cookies(platform: str, context: Any, *, identity: dict[str, str] | None = None,
+                 verified_cookie: str | None = None) -> int:
     settings = runner.load_settings()
     section = settings.setdefault(platform, {})
     if platform == "meituan":
@@ -404,6 +413,13 @@ def save_cookies(platform: str, context: Any, *, identity: dict[str, str] | None
     else:
         section["cookie"] = cookie_header(context, PLATFORMS[platform]["url"])
         count = len(cookie_names(context))
+    if platform == "zhuzher":
+        if not section["cookie"]:
+            raise RuntimeError("住哲云房态首页未返回登录会话，请重新登录")
+        if verified_cookie != section["cookie"] or not identity:
+            raise RuntimeError("住哲云登录会话已变化，请重新确认门店")
+        if section.get("hotel_code") != identity["hotel_code"]:
+            section.pop("report_cookie", None)
     if identity is not None:
         if not section["cookie"]:
             raise RuntimeError("选住单店后台未返回有效登录会话")
@@ -490,7 +506,12 @@ def run(platform: str, switch_account: bool = False) -> int:
             had_session = required_cookies.issubset(cookie_names(context))
             if platform == "xuanzhu":
                 had_session = bool(cookie_header(context, info["url"]))
-            if switch_account:
+            if platform == "zhuzher":
+                # 专用浏览器重开后可能仅剩部分 Cookie，避免与配置中的会话混用。
+                context.clear_cookies()
+                had_session = not switch_account and zhuzher_login.restore_session(
+                    context, runner.load_settings().get("zhuzher") or {})
+            elif switch_account:
                 context.clear_cookies()
                 had_session = False
             page = initial_login_page(context, platform)
@@ -514,12 +535,23 @@ def run(platform: str, switch_account: bool = False) -> int:
 
             protected_url = info["eb_url"] if platform == "meituan" else info["url"]
             diagnostic.phase("validating")
-            if platform != "meituan" or page.url != protected_url:
+            if platform != "zhuzher" and (platform != "meituan" or page.url != protected_url):
                 navigate(page, protected_url)
             validate_protected_page(page, platform)
+            if platform == "zhuzher" and not zhuzher_login.at_front_desk(page):
+                raise RuntimeError("住哲云未进入房态首页，请确认门店和班次")
             diagnostic.phase("saving")
             identity = xuanzhu_login.hotel_identity(page) if platform == "xuanzhu" else None
-            count = save_cookies(platform, context, identity=identity) if identity else save_cookies(platform, context)
+            if platform == "zhuzher":
+                cookie = cookie_header(context, info["url"])
+                identity = zhuzher_login.hotel_identity(cookie)
+                if zhuzher_login.open_reports(context):
+                    identity["report_cookie"] = cookie_header(context, zhuzher_login.REPORT_URL)
+                elif not had_session:
+                    identity["report_cookie"] = ""
+                count = save_cookies(platform, context, identity=identity, verified_cookie=cookie)
+            else:
+                count = save_cookies(platform, context, identity=identity) if identity else save_cookies(platform, context)
             diagnostic.finish("success")
             refresh_identity = identity is None and (switch_account or not had_session)
             write_status(

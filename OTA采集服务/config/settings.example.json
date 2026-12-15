@@ -139,6 +139,13 @@
     "hotel_code": "",
     "cookie": ""
   },
+  "zhuzher": {
+    "enabled": false,
+    "report_cookie": "",
+    "hotel_code": "",
+    "hotel_name": "",
+    "cookie": ""
+  },
   "mysql": {
     "host": "127.0.0.1",
     "port": 3306,

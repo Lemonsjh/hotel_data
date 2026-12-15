@@ -99,6 +99,11 @@ def required_tables(task, specs):
                        'room_performance_report.py': ['jl01'], 'classification_report.py': ['jl11'],
                        'daily_report.py': ['jy01'], 'monthly_report.py': ['jy03'],
                        'revenue_report.py': ['rs01'], 'guest_report.py': ['jd02']}[script.name]
+        elif platform == 'zhuzher':
+            reports = {'collector.py': ['forecast', 'room_status'], 'daily_report.py': ['jy01'],
+                       'room_performance_report.py': ['jl01'], 'monthly_report.py': ['jy03'],
+                       'classification_report.py': ['jl11'], 'booking_report.py': ['jd01'],
+                       'revenue_report.py': ['rs01'], 'guest_report.py': ['jd02']}[script.name]
         elif platform == 'rezen':
             reports = ['forecast', 'room_status']
         elif platform == 'meituan_rezen':

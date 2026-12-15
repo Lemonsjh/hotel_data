@@ -15,7 +15,7 @@ RULES = {
     "jd01_booking_detail": ("COALESCE(booking_time, snapshot_time, created_at)", "pms_daily_days"),
 }
 SOURCES = {"PMS（宝寓）", "PMS（Foxhis）", "PMS（美团）", "PMS（慧云）", "PMS（Rezen）",
-           "PMS（美团+Rezen）", "PMS（余乐通）", "PMS（北斗星）", "PMS（选住）"}
+           "PMS（美团+Rezen）", "PMS（余乐通）", "PMS（北斗星）", "PMS（选住）", "PMS（住哲云）"}
 
 
 def cleanup_history(cursor, table, hotel_id, source, snapshot):

@@ -32,6 +32,7 @@ HUIYUN_DEFAULTS = {
 }
 BDX_DEFAULTS = {"enabled": False, "hotel_code": "", "username": "", "password": "", "hotel_name": ""}
 XUANZHU_DEFAULTS = {"enabled": False, "hotel_name": "", "hotel_code": "", "cookie": ""}
+ZHUZHER_DEFAULTS = {"enabled": False, "cookie": "", "report_cookie": "", "hotel_code": "", "hotel_name": ""}
 YOLO_DEFAULTS = {
     "enabled": False, "hotel_name": "", "username": "", "password": "",
     "code_dir": "yolo_pms", "cli_path": "",
@@ -214,6 +215,21 @@ PMS_PROVIDERS: dict[str, dict[str, Any]] = {
         ],
         "probe_action": "", "channel": "http", "timeout_seconds": 120,
     },
+    "zhuzher": {
+        "label": "住哲云 PMS", "short_label": "住哲云",
+        "platform": "zhuzher", "config_key": "zhuzher", "card_key": "zhuzher", "badge": "ZHUZHER PMS",
+        "default_code_dir": "zhuzher_pms", "cwd_from_script": False,
+        "timeout_seconds": 120,
+        "entry_script": "", "entry_args": [], "scripts": [("zhuzher", "collector.py", []),
+                                                         ("zhuzher", "daily_report.py", []),
+                                                         ("zhuzher", "room_performance_report.py", []),
+                                                         ("zhuzher", "monthly_report.py", []),
+                                                         ("zhuzher", "classification_report.py", []),
+                                                         ("zhuzher", "booking_report.py", []),
+                                                         ("zhuzher", "revenue_report.py", []),
+                                                         ("zhuzher", "guest_report.py", [])],
+        "probe_action": "", "channel": "http",
+    },
     "rezen": {
         "label": "Rezen One", "short_label": "Rezen",
         "platform": "rezen", "config_key": "rezen", "card_key": "rezen", "badge": "REZEN",
@@ -318,11 +334,21 @@ def provider_spec(provider: str) -> dict[str, Any]:
     return PMS_PROVIDERS.get(provider) or PMS_PROVIDERS[DEFAULT_PROVIDER]
 
 
+def zhuzher_target(settings):
+    return [(settings.get("zhuzher") or {}).get("hotel_code"),
+            (settings.get("hotel") or {}).get("hotel_id"),
+            (settings.get("mysql") or {}).get("database")]
+
+
 def task_is_available(name: str, platform: str, settings: dict[str, Any]) -> bool:
     if name != "pms_fetch":
         return (settings.get(platform) or {}).get("enabled", True)
     provider = active_pms_provider(settings)
     spec = PMS_PROVIDERS[provider]
+    if provider == "zhuzher":
+        target = zhuzher_target(settings)
+        if not all(target) or settings["zhuzher"].get("confirmed_target") != target:
+            return False
     # 与改造前一致：未显式配置 enabled 时，只有默认平台视为启用
     return (settings.get(spec["config_key"]) or {}).get("enabled", provider == DEFAULT_PROVIDER)
 
@@ -333,6 +359,8 @@ def task_unavailable_reason(name: str, platform: str, settings: dict[str, Any]) 
     if name == "pms_fetch":
         spec = PMS_PROVIDERS[active_pms_provider(settings)]
         label = spec["label"]
+        if spec["platform"] == "zhuzher" and settings.get("zhuzher", {}).get("enabled"):
+            return "请登录住哲云，核对门店、酒店 ID 和目标数据库后保存配置"
     else:
         label = {"meituan": "美团", "ctrip": "携程"}.get(platform, platform)
     return f"{label}采集已禁用，请先在配置页启用"

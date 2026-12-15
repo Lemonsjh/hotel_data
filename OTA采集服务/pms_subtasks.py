@@ -11,6 +11,8 @@ MEITUAN_DAILY_SCRIPTS = {
     "room_performance_report.py", "revenue_report.py", "guest_report.py",
 }
 DAILY_SCRIPTS = {
+    "zhuzher": {"daily_report.py", "room_performance_report.py", "monthly_report.py", "classification_report.py",
+                "revenue_report.py", "guest_report.py"},
     "bypms": {
         "bypms_channel_mapping_data.py", "bypms_daily_report_data.py", "bypms_jl11_data.py",
         "bypms_jy03_data.py", "bypms_jd02_data.py",
@@ -36,10 +38,13 @@ RS01_SCRIPTS = {
     ("meituan_pms", "revenue_report.py"),
     ("meituan_rezen", "revenue_report.py"),
     ("xuanzhu", "xuanzhu_rs01.py"),
+    ("zhuzher", "revenue_report.py"),
     BDX_RS01_SCRIPT,
 }
 # 北斗星首次逐日回补 30 天，每天需要查询多份报表。
-MIN_REPORT_TIMEOUTS = {("bdx", "daily_report.py"): 360, BDX_RS01_SCRIPT: 420}
+MIN_REPORT_TIMEOUTS = {("bdx", "daily_report.py"): 360, BDX_RS01_SCRIPT: 420,
+                       ("zhuzher", "daily_report.py"): 600, ("zhuzher", "revenue_report.py"): 600,
+                       ("zhuzher", "guest_report.py"): 600}
 
 
 def daily_state(api, platform, env):
@@ -52,8 +57,8 @@ def daily_state(api, platform, env):
         keys += ("YOLO_SERVER", "YOLO_DATABASE")
     if platform == "bdx":
         keys += ("BDX_PMS_HOTEL_CODE",)
-    if platform == "xuanzhu":
-        keys += ("XUANZHU_HOTEL_CODE",)
+    if platform in {"xuanzhu", "zhuzher"}:
+        keys += (f"{platform.upper()}_HOTEL_CODE",)
     if platform == "pms":
         keys += ("PMS_USERNAME", "PMS_LOGIN_BASE_URL")
     if platform == "foxhis":
@@ -135,7 +140,7 @@ def _run_reports(specs, settings, status, result, python, base_dir, log_path, ap
             child["return_code"] = completed.return_code
             if completed.return_code:
                 raise RuntimeError(api.first_error_line(completed.output_tail) or f"return_code={completed.return_code}")
-            if platform in {"yolo", "foxhis", "bdx", "meituan_rezen", "xuanzhu"} and any(
+            if platform in {"yolo", "foxhis", "bdx", "meituan_pms", "meituan_rezen", "xuanzhu", "zhuzher"} and any(
                 line.startswith("SKIP [") for line in completed.output_tail.splitlines()
             ):
                 child["status"] = "skipped"

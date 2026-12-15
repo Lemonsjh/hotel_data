@@ -302,7 +302,7 @@ def config_section(settings: dict[str, Any], section: dict[str, Any]) -> str:
             "<button type='submit' class='secondary compact' formaction='/detect-hotel/ctrip'>识别酒店</button>"
             "</div>"
         )
-    elif section_key in {"bypms", "meituan_pms", "xuanzhu"}:
+    elif section_key in {"bypms", "meituan_pms", "xuanzhu", "zhuzher"}:
         actions = (
             "<div class='config-actions'>"
             f"<button type='submit' class='compact' formaction='/platform-login/{section_key}'>打开Edge登录</button>"
@@ -359,12 +359,12 @@ def config_section(settings: dict[str, Any], section: dict[str, Any]) -> str:
             "<div class='field'><label for='bdx-hotel-name'>酒店名称</label>"
             f"<input id='bdx-hotel-name' type='text' value='{hotel_name}' readonly></div>"
         )
-    if section_key == "xuanzhu":
+    if section_key in {"xuanzhu", "zhuzher"}:
         for key, label in (("hotel_name", "酒店名称"), ("hotel_code", "门店编号")):
-            value = esc(get_path(settings, f"xuanzhu.{key}") or "")
-            regular.append(f"<div class='field'><label for='xuanzhu-{key}'>{label}</label>"
-                           f"<input id='xuanzhu-{key}' value='{value}' readonly></div>")
-    if section_key in {"meituan", "ctrip", "bypms", "meituan_pms", "xuanzhu"}:
+            value = esc(get_path(settings, f"{section_key}.{key}") or "")
+            regular.append(f"<div class='field'><label for='{section_key}-{key}'>{label}</label>"
+                           f"<input id='{section_key}-{key}' value='{value}' readonly></div>")
+    if section_key in platform_login.PLATFORMS:
         login = platform_login.read_status(section_key)
         state = str(login.get("status") or "never")
         state_class = {"success": "good", "failed": "danger", "waiting": "warn", "syncing": "warn", "starting": "warn"}.get(state, "idle")
@@ -372,6 +372,8 @@ def config_section(settings: dict[str, Any], section: dict[str, Any]) -> str:
                       if section_key == "meituan" else "使用可见Edge手动登录，Cookie自动保存；高级参数中仍可手动填写。")
         if section_key == "xuanzhu":
             login_hint = "在 Edge 登录单店后台，成功后自动识别门店。"
+        elif section_key == "zhuzher":
+            login_hint = "优先恢复已保存的登录状态。首次登录或会话失效时，请手动登录并选择门店和班次。"
         login_html = (
             f"<div class='login-assistant' data-login-platform='{section_key}' "
             f"data-login-completed-at='{esc(login.get('completed_at') or '')}'>"
@@ -533,10 +535,10 @@ async function refreshLoginStates() {{
         }}
         box.dataset.loginCompletedAt = data.completed_at;
       }}
-      if (platform === 'xuanzhu' && data.status === 'success' &&
+      if (['xuanzhu', 'zhuzher'].includes(platform) && data.status === 'success' &&
           box.dataset.loginCompletedAt !== data.completed_at) {{
         for (const key of ['hotel_name', 'hotel_code']) {{
-          const input = document.getElementById('xuanzhu-' + key);
+          const input = document.getElementById(platform + '-' + key);
           if (input) input.value = data.hotel_identity?.[key] || '';
         }}
         box.dataset.loginCompletedAt = data.completed_at;
@@ -590,6 +592,8 @@ selectPmsProvider(document.querySelector('select[name="pms_provider"]')?.value |
 def save_config():
     settings = runner.load_settings()
     settings = apply_form_to_settings(settings)
+    if runner.active_pms_provider(settings) == "zhuzher":
+        settings["zhuzher"]["confirmed_target"] = pms_providers.zhuzher_target(settings)
     error = apply_foxhis_accounts(settings, request.form)
     if error:
         return redirect(url_for("config_page", error=error))
@@ -691,7 +695,7 @@ def platform_login_status(platform: str):
                 and runner.internal_hotel_id(settings) == data.get("hotel_id")):
             section = settings.get(platform) or {}
             identity = {key: str(section.get(key) or "") for key in ("hotel_name", "org_id")}
-    if platform == "xuanzhu" and data.get("status") == "success":
+    if platform in {"xuanzhu", "zhuzher"} and data.get("status") == "success":
         section = runner.load_settings().get(platform) or {}
         identity = {key: str(section.get(key) or "") for key in ("hotel_name", "hotel_code")}
     return jsonify(

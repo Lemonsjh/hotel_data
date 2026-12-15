@@ -48,7 +48,8 @@ class PmsPasswordLoginTests(unittest.TestCase):
         save.assert_not_called()
 
     def test_supported_login_helpers_exclude_byh(self):
-        self.assertEqual(set(platform_login.PLATFORMS), {'meituan', 'ctrip', 'bypms', 'meituan_pms', 'xuanzhu'})
+        self.assertEqual(set(platform_login.PLATFORMS),
+                         {'meituan', 'ctrip', 'bypms', 'meituan_pms', 'xuanzhu', 'zhuzher'})
         self.assertFalse((SERVICE / 'pms_manual_login.py').exists())
 
     def test_defaults_have_no_login_mode_and_old_flag_does_not_skip_credentials(self):

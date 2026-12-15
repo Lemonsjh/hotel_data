@@ -346,6 +346,8 @@ CONFIG_SECTIONS = [
         ],
     },
     {"key": "xuanzhu", "title": "PMS（选住）", "fields": []},
+    {"key": "zhuzher", "title": "PMS（住哲云）", "fields": [],
+     "hint": "每轮采集当日房态，每天 05:00 后采集经营日报和房型经营日报。登录后核对门店、酒店 ID 和目标数据库，点击「保存全部配置」后启用。"},
 ]
 
 NUMBER_FIELDS = {
