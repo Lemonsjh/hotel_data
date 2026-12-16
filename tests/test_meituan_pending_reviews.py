@@ -77,3 +77,47 @@ class MeituanPendingTests(unittest.TestCase):
         deletes = [args[1] for args, _ in cursor.execute.call_args_list if args[0].startswith("DELETE")]
         self.assertEqual(deletes, [("hotel", "dianping", "2", "3")])
         db.commit.assert_called_once()
+
+    def test_browser_lock_busy_releases_claimed_tasks_back_to_pending(self):
+        tasks = [dict(id=10, review_id="100", reply_content="谢谢", channel_source="meituan"),
+                 dict(id=11, review_id="101", reply_content="感谢", channel_source="dianping")]
+        with ExitStack() as stack:
+            def mock(name, **kwargs):
+                return stack.enter_context(patch.object(reply, name, **kwargs))
+            mock("POI_ID", new="1")
+            mock("BIZ_ACCOUNT_ID", new="2")
+            mock("fail_interrupted_tasks")
+            mock("claim_tasks", return_value=tasks)
+            mock("ReplyClient", side_effect=RuntimeError("Meituan browser profile is busy; retry after the active task finishes"))
+            release = mock("release_claimed_tasks")
+            failed = mock("fail_task")
+            self.assertEqual(reply.run("hotel", 10, None), 1)
+            release.assert_called_once_with([10, 11])
+            failed.assert_not_called()
+
+    def test_client_init_error_records_actual_failure_instead_of_leaving_processing(self):
+        tasks = [dict(id=20, review_id="200", reply_content="谢谢", channel_source="meituan")]
+        with ExitStack() as stack:
+            def mock(name, **kwargs):
+                return stack.enter_context(patch.object(reply, name, **kwargs))
+            mock("POI_ID", new="1")
+            mock("BIZ_ACCOUNT_ID", new="2")
+            mock("fail_interrupted_tasks")
+            mock("claim_tasks", return_value=tasks)
+            mock("ReplyClient", side_effect=RuntimeError("Timeout 45000ms exceeded"))
+            release = mock("release_claimed_tasks")
+            failed = mock("fail_task")
+            self.assertEqual(reply.run("hotel", 10, None), 1)
+            release.assert_not_called()
+            failed.assert_called_once_with(20, "初始化美团评价页：Timeout 45000ms exceeded")
+
+    def test_release_claimed_tasks_only_resets_processing_rows(self):
+        db = MagicMock()
+        db.__enter__.return_value = db
+        cursor = db.cursor.return_value.__enter__.return_value
+        with patch.object(reply, "connect_mysql", return_value=db):
+            reply.release_claimed_tasks([10, 11])
+        sql, params = cursor.execute.call_args.args
+        self.assertIn("SET status='pending', error_message=NULL", sql)
+        self.assertIn("WHERE id IN (%s, %s) AND status='processing'", sql)
+        self.assertEqual(params, (10, 11))

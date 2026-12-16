@@ -86,6 +86,19 @@ def fail_task(task_id: int, error: str) -> None:
                        (error[:500], task_id))
 
 
+def release_claimed_tasks(task_ids: list[int]) -> None:
+    """Return tasks claimed in this run back to pending when browser lock is busy before any platform request."""
+    if not task_ids:
+        return
+    marks = ", ".join(["%s"] * len(task_ids))
+    with connect_mysql(autocommit=True) as db, db.cursor() as cursor:
+        cursor.execute(
+            f"UPDATE `{TASK_TABLE}` SET status='pending', error_message=NULL "
+            f"WHERE id IN ({marks}) AND status='processing'",
+            tuple(task_ids),
+        )
+
+
 def complete_task(hotel_id, task, *, newly_replied):
     channel = task["channel_source"]
     with connect_mysql(autocommit=True) as db, db.cursor() as cursor:
@@ -219,7 +232,18 @@ def run(hotel_id: str, limit: int, task_id: int | None) -> int:
     client: ReplyClient | None = None
     failed = 0
     try:
-        client = ReplyClient()
+        try:
+            client = ReplyClient()
+        except Exception as exc:
+            if "browser profile is busy" in str(exc).lower():
+                release_claimed_tasks([task["id"] for task in tasks])
+                print(f"Meituan browser profile is busy; released {len(tasks)} task(s) back to pending: {exc}")
+                return 1
+            reason = f"初始化美团评价页：{exc}"
+            for task in tasks:
+                fail_task(task["id"], reason)
+                print(f"Reply task {task['id']} failed: {reason}")
+            return 1
         pending_by_channel = {}
         channel_errors = {}
         for channel in dict.fromkeys(task["channel_source"] for task in tasks):
