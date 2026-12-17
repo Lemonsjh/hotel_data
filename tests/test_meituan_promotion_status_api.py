@@ -31,6 +31,8 @@ class PromotionStatusAPITests(unittest.TestCase):
         self.addCleanup(self.stack.close)
         self.page = MagicMock(url=checks.WORKBENCH_URL)
         self.page.frames = []
+        clock = self.stack.enter_context(patch.object(checks, "time"))
+        clock.monotonic.side_effect = lambda: self.page.wait_for_timeout.call_count * 0.5
         self.callbacks = {}
         self.page.on.side_effect = lambda event, callback: self.callbacks.update({event: callback})
         for name, value in {"POI_ID": "123", "PARTNER_ID": "456", "PAGE_CHECK_SECONDS": 1}.items():
@@ -129,6 +131,25 @@ class PromotionStatusAPITests(unittest.TestCase):
         with patch.object(checks, "find_visible_text", return_value=None), self.assertRaises(RuntimeError):
             checks.fetch_scheduled_invoice_status()
         eb.evaluate.assert_not_called()
+
+    def test_welfare_waits_for_slow_redirect_without_clicking_again(self):
+        self.page.frames = [frame("me.meituan.com")]
+
+        def redirect(_ms):
+            if self.page.wait_for_timeout.call_count == 44:
+                self.page.frames = [frame("gongyi.meituan.com", body="权益生效中")]
+
+        self.page.wait_for_timeout.side_effect = redirect
+        self.assertEqual(checks.fetch_public_welfare_status(), "OPEN")
+        self.click.assert_called_once()
+        self.assertEqual(self.page.wait_for_timeout.call_count, 44)
+
+    def test_welfare_unloaded_frame_times_out_without_saving_closed(self):
+        self.page.frames = [frame("me.meituan.com")]
+        with self.assertRaisesRegex(RuntimeError, "公益流量未返回明确的开通状态"):
+            checks.fetch_public_welfare_status()
+        self.assertEqual(self.page.wait_for_timeout.call_count, 80)
+        self.click.assert_called_once()
 
     def test_welfare_does_not_classify_arbitrary_content_as_closed(self):
         for text in ("公益流量服务说明", "请登录后查看公益流量", "正在加载", "其他酒店已加入计划"):

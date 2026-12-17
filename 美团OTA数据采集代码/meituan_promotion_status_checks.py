@@ -38,6 +38,7 @@ INVOICE_CLOSED_TEXT = "当前门店暂未开通，快去开通预约发票吧"
 PAGE_CHECK_SECONDS = 10
 PAGE_ACTION_TIMEOUT_MS = 5_000
 WORKBENCH_MENU_TIMEOUT_MS = 20_000
+PUBLIC_WELFARE_TIMEOUT_MS = 40_000  # 公益内页跨域登录跳转实测超过 20 秒
 
 
 def find_visible_text(page: Any, text: str):
@@ -71,12 +72,13 @@ def wait_for_workbench_wrapper(page: Any, timeout_ms: int = WORKBENCH_MENU_TIMEO
     raise RuntimeError("Meituan workbench wrapper did not finish loading")
 
 
-def click_workbench_menu(page: Any, parent_name: str, item_name: str) -> None:
-    parent = wait_for_visible_text(page, parent_name, WORKBENCH_MENU_TIMEOUT_MS)
+def click_workbench_menu(page: Any, parent_name: str, item_name: str,
+                         timeout_ms: int = WORKBENCH_MENU_TIMEOUT_MS) -> None:
+    parent = wait_for_visible_text(page, parent_name, timeout_ms)
     item = find_visible_text(page, item_name)
     if not item:
         parent.click(force=True, timeout=PAGE_ACTION_TIMEOUT_MS)
-        item = wait_for_visible_text(page, item_name, WORKBENCH_MENU_TIMEOUT_MS)
+        item = wait_for_visible_text(page, item_name, timeout_ms)
     item.click(force=True, timeout=PAGE_ACTION_TIMEOUT_MS)
 
 
@@ -282,8 +284,9 @@ def fetch_public_welfare_status() -> str:
 
         page.on("response", capture_merchant)
         wait_for_workbench_wrapper(page)
-        click_workbench_menu(page, "促销推广", PUBLIC_WELFARE_NAME)
-        for _ in range(PAGE_CHECK_SECONDS * 2):
+        click_workbench_menu(page, "促销推广", PUBLIC_WELFARE_NAME, PUBLIC_WELFARE_TIMEOUT_MS)
+        deadline = time.monotonic() + PUBLIC_WELFARE_TIMEOUT_MS / 1000
+        while time.monotonic() < deadline:
             for frame in page.frames:
                 if urlparse(frame.url).hostname != "gongyi.meituan.com":
                     continue
