@@ -54,6 +54,9 @@ class PromotionBalanceTests(unittest.TestCase):
     def test_requests_match_platform_interfaces(self):
         with patch.dict('os.environ', {'CTRIP_COOKIE': 'fake', 'MEITUAN_PROMOTION_COOKIE': 'fake'}), \
              patch.object(balance.requests, 'post') as post, patch.object(balance.requests, 'get') as get:
+            post.return_value.status_code = 200
+            post.return_value.url = 'https://ebooking.ctrip.com/toolcenter/cpc/pyramid'
+            post.return_value.headers = {}
             balance.fetch_balance('ctrip')
             self.assertEqual(post.call_args.kwargs['data'], {'accountType': 'Hotel', 'specialAccountType': 'Pyramid'})
             get.assert_not_called()
