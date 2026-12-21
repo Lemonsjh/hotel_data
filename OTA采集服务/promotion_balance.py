@@ -66,6 +66,13 @@ def fetch_balance(platform):
     try:
         response = requests.post(URLS[platform], headers=headers, timeout=30, allow_redirects=False,
                                  data={'accountType': 'Hotel', 'specialAccountType': 'Pyramid'})
+        from urllib.parse import urljoin, urlsplit
+        target = response.url
+        if 300 <= response.status_code < 400 and response.headers.get('Location'):
+            target = urljoin(URLS[platform], response.headers['Location'])
+        parsed = urlsplit(target)
+        if parsed.hostname == 'ebooking.ctrip.com' and parsed.path.rstrip('/') in {'/login', '/login/index', '/login/index.html'}:
+            raise RuntimeError('OTA_AUTH_REQUIRED[ctrip]: Ctrip login session redirected to the login page')
         response.raise_for_status()
         return response.json()
     except (requests.RequestException, ValueError):

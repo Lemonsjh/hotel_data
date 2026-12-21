@@ -124,6 +124,14 @@ def page(title: str, body: str, active: str = "status") -> str:
         ("config", "/config", "配置"),
         ("logs", "/logs", "日志"),
     ]
+    if active != "status":
+        try:
+            import ota_login_alerts
+            alerts = ota_login_alerts.load_alerts(runner.load_settings())
+            if alerts:
+                body = render_template("ota_login_alerts.html", alerts=alerts) + body
+        except Exception:
+            pass
     return render_template("base.html", title=title, body=body, active=active, nav_items=nav_items)
 
 

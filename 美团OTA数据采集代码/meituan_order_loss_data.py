@@ -10,6 +10,7 @@ from typing import Any
 import requests
 
 from meituan_config import HOTEL_NAME, MEITUAN_EB_COOKIE, PARTNER_ID, POI_ID, USER_AGENT
+from meituan_login_detection import check_main_login_response
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ota_mysql_writer import OUTPUT_DIR, sync_order_loss_snapshot
@@ -50,6 +51,7 @@ def query_loss_data(start_date: date, end_date: date) -> dict[str, Any]:
         headers={"User-Agent": USER_AGENT, "Accept": "application/json, text/plain, */*", "Referer": "https://eb.meituan.com/", "Cookie": MEITUAN_EB_COOKIE},
         timeout=30,
     )
+    check_main_login_response(response, API_URL)
     response.raise_for_status()
     payload = response.json()
     if payload.get("status") != 0 or not isinstance(payload.get("data"), dict):

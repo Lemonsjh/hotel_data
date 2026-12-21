@@ -13,6 +13,7 @@ from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from meituan_config import MEITUAN_ME_COOKIE, PARTNER_ID, POI_ID, USER_AGENT
+from meituan_login_detection import check_main_login_response
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ota_mysql_writer import OUTPUT_DIR, sync_table
@@ -101,6 +102,7 @@ class MeituanPromotionClient:
     def _post(self, path: str, payload: dict[str, Any]) -> Any:
         url = self.base_url + path
         resp = requests.post(url, json=payload, headers=self.headers, timeout=30)
+        check_main_login_response(resp, url)
         resp.raise_for_status()
         data = resp.json()
         return unwrap_response(data)
@@ -108,6 +110,7 @@ class MeituanPromotionClient:
     def _get(self, path: str, params: dict[str, Any]) -> Any:
         url = self.base_url + path
         resp = requests.get(url, params=params, headers=self.headers, timeout=30)
+        check_main_login_response(resp, url)
         resp.raise_for_status()
         data = resp.json()
         return unwrap_response(data)

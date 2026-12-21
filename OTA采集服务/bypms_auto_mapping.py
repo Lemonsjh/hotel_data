@@ -61,7 +61,8 @@ def load_mapping_inputs(cur, hotel_id: str, *, optional_goods=False, lock=False)
 
 def build_plan(snapshot: list[dict], existing: list[dict], goods: dict[str, list[dict]],
                master_types: dict[str, str], *, pms_platform="pms_bypms",
-               marker_prefix="BYPMS", reject_shared_names=False) -> dict[str, Any]:
+               marker_prefix="BYPMS", reject_shared_names=False,
+               native_id_pattern=r"[0-9]+", preserve_room_ota=False) -> dict[str, Any]:
     plan: dict[str, Any] = {"aliases": [], "bases": [], "renames": [], "products": [], "conflicts": []}
     by_unit: dict[tuple[str, str], list[dict]] = defaultdict(list)
     ids_by_master_name: dict[str, set[str]] = defaultdict(set)
@@ -79,6 +80,7 @@ def build_plan(snapshot: list[dict], existing: list[dict], goods: dict[str, list
 
     aliases: dict[str, set[str]] = defaultdict(set)
     base_names: dict[tuple[str, str], set[str]] = defaultdict(set)
+    room_ota_names: dict[tuple[str, str], set[str]] = defaultdict(set)
     markers: dict[str, list[dict]] = defaultdict(list)
     product_ids: dict[tuple[str, str], set[str]] = defaultdict(set)
     room_ids: dict[str, set[str]] = defaultdict(set)
@@ -91,7 +93,10 @@ def build_plan(snapshot: list[dict], existing: list[dict], goods: dict[str, list
         if str(row.get("source_product_id") or ""):
             product_ids[(_logical_platform(source), str(row["source_product_id"]))].add(room_id)
         elif _logical_platform(source) in OTA_LABELS:
-            base_names[(_logical_platform(source), name)].add(room_id)
+            logical = _logical_platform(source)
+            base_names[(logical, name)].add(room_id)
+            if row.get("is_active") and row.get("mapping_status") != "REJECTED" and name:
+                room_ota_names[(room_id, logical)].add(name)
         if row.get("remark") and str(row["remark"]).startswith(f"{marker_prefix}_AUTO:"):
             markers[str(row["remark"])].append(row)
         room_ids[room_id].add(name if source == pms_platform else "")
@@ -105,7 +110,7 @@ def build_plan(snapshot: list[dict], existing: list[dict], goods: dict[str, list
             plan["conflicts"].append((channel, unit_id, "ambiguous_relation"))
             continue
         native_id, pms_name = next(iter(relations))
-        if not re.fullmatch(r"[0-9]+", native_id) or not pms_name or master_types.get(native_id) != pms_name:
+        if not re.fullmatch(native_id_pattern, native_id) or not pms_name or master_types.get(native_id) != pms_name:
             plan["conflicts"].append((channel, unit_id, "unverified_pms_room"))
             continue
         if len(ids_by_master_name[pms_name]) > 1:
@@ -165,6 +170,9 @@ def build_plan(snapshot: list[dict], existing: list[dict], goods: dict[str, list
             if prior[0]["mapping_status"] != "AUTO":
                 plan["conflicts"].append((channel, unit_id, "manual_ota_mapping"))
                 continue
+        if preserve_room_ota and not prior and (room_ota_names[(room_id, platform)] - {ota_name}):
+            plan["conflicts"].append((channel, unit_id, "manual_ota_mapping"))
+            continue
         if room_id not in aliases[pms_name]:
             plan["aliases"].append((room_id, pms_name, native_id))
             aliases[pms_name].add(room_id)
@@ -172,10 +180,13 @@ def build_plan(snapshot: list[dict], existing: list[dict], goods: dict[str, list
         if prior and prior[0]["source_room_type_name"] != ota_name:
             plan["renames"].append((prior[0]["source_room_type_name"], ota_name, platform, room_id, marker))
             base_names[(platform, prior[0]["source_room_type_name"])].discard(room_id)
+            room_ota_names[(room_id, platform)].discard(prior[0]["source_room_type_name"])
             base_names[(platform, ota_name)].add(room_id)
+            room_ota_names[(room_id, platform)].add(ota_name)
         elif not prior and not name_ids:
             plan["bases"].append((room_id, pms_name, platform, ota_name, marker))
             base_names[(platform, ota_name)].add(room_id)
+            room_ota_names[(room_id, platform)].add(ota_name)
 
         seen_products: set[str] = set()
         for good in goods_rows:

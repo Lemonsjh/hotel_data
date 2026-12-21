@@ -53,6 +53,44 @@ class ConfigTransactionTests(unittest.TestCase):
         with tx.transaction(self.config):
             tx.check_writable(self.config)
 
+    def test_brief_cross_process_lock_contention_retries_and_succeeds(self):
+        code = (
+            "import sys, time\n"
+            "from pathlib import Path\n"
+            "sys.path.insert(0, sys.argv[1])\n"
+            "import config_transaction as tx\n"
+            "with tx.transaction(Path(sys.argv[2])):\n"
+            "    print('locked', flush=True)\n"
+            "    time.sleep(0.2)\n"
+        )
+        with subprocess.Popen(
+            [sys.executable, "-c", code, str(ROOT / "OTA采集服务"), str(self.config)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        ) as proc:
+            self.assertEqual(proc.stdout.readline().strip(), "locked")
+            with tx.transaction(self.config, timeout=2.0):
+                tx.check_writable(self.config)
+            proc.wait(timeout=5)
+            self.assertEqual(proc.returncode, 0)
+
+    def test_detect_hotel_clears_stale_identity_warning(self):
+        import panel
+        import platform_login
+
+        stale = {"status": "success", "message": "美团Cookie已保存；警告：酒店参数未更新：PermissionError", "pid": 0}
+        with patch.object(platform_login, "read_status", return_value=stale), \
+             patch.object(platform_login, "login_process_alive", return_value=False), \
+             patch.object(platform_login, "write_status") as write_mock:
+            panel._clear_stale_identity_warning("meituan", "美团酒店参数识别成功：测试店")
+        write_mock.assert_called_once()
+        self.assertEqual(write_mock.call_args.args[:3], ("meituan", "success", "美团酒店参数识别成功：测试店"))
+
+        clean = {"status": "success", "message": "美团Cookie已自动保存", "pid": 0}
+        with patch.object(platform_login, "read_status", return_value=clean), \
+             patch.object(platform_login, "write_status") as write_mock:
+            panel._clear_stale_identity_warning("meituan", "美团酒店参数识别成功：测试店")
+        write_mock.assert_not_called()
+
     def test_business_guard_rejects_import_and_honors_update_marker(self):
         with patch.object(update_guard, "__file__", str(self.root / "update_guard.py")):
             tx.reserve(self.config, "owner")

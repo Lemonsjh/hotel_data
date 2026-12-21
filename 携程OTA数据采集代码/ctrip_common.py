@@ -4,7 +4,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import requests
 from openpyxl import Workbook
@@ -31,6 +31,16 @@ def check_login_url(url: object) -> None:
     parsed = urlsplit(url)
     if parsed.hostname == "ebooking.ctrip.com" and parsed.path.rstrip("/") in {"/login", "/login/index", "/login/index.html"}:
         raise RuntimeError("OTA_AUTH_REQUIRED[ctrip]: Ctrip login session redirected to the login page")
+
+
+def check_login_response(response, endpoint: str) -> None:
+    check_login_url(getattr(response, "url", None))
+    status_code = getattr(response, "status_code", None)
+    if isinstance(status_code, int) and 300 <= status_code < 400:
+        headers = getattr(response, "headers", None) or {}
+        location = headers.get("Location")
+        if location:
+            check_login_url(urljoin(endpoint, location))
 
 
 class CtripClient:

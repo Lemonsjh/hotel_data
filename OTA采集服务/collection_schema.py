@@ -54,6 +54,7 @@ REPORT_TABLES = {
     'room_status': ('pms_room_type_forecast', 'pms_room_type_hourly_status'),
     'channel_mapping': ('bypms_channel_unit_mapping_snapshot',),
     'ota_mapping': ('xuanzhu_ota_room_mapping_snapshot',),
+    'quhuhu_ota_mapping': ('quhuhu_ota_room_mapping_snapshot',),
     'daily_report': ('jl01_room_type_performance_daily', 'jy01_hotel_statistics_daily'),
 }
 
@@ -99,6 +100,12 @@ def required_tables(task, specs):
                        'room_performance_report.py': ['jl01'], 'classification_report.py': ['jl11'],
                        'daily_report.py': ['jy01'], 'monthly_report.py': ['jy03'],
                        'revenue_report.py': ['rs01'], 'guest_report.py': ['jd02']}[script.name]
+        elif platform == 'quhuhu':
+            reports = {'collector.py': ['forecast', 'room_status'], 'booking_report.py': ['jd01'],
+                       'daily_report.py': ['jy01'], 'monthly_report.py': ['jy03'],
+                       'room_performance_report.py': ['jl01'], 'classification_report.py': ['jl11'],
+                       'revenue_report.py': ['rs01'], 'guest_report.py': ['jd02'],
+                       'ota_mapping_report.py': ['quhuhu_ota_mapping']}[script.name]
         elif platform == 'zhuzher':
             reports = {'collector.py': ['forecast', 'room_status'], 'daily_report.py': ['jy01'],
                        'room_performance_report.py': ['jl01'], 'monthly_report.py': ['jy03'],
@@ -163,6 +170,21 @@ def ensure_task_tables(task, settings, specs):
                 column = cursor.fetchone()
                 if column and column[0] == 'NO':
                     cursor.execute("ALTER TABLE `jd02_guest_stay_detail` MODIFY `order_id` varchar(100) DEFAULT NULL")
+        finally:
+            connection.close()
+    if task == 'meituan_order_detail' and 'meituan_ota_order_detail' in required:
+        connection = connect_mysql(config, autocommit=True, attempts=1)
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS "
+                               "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='meituan_ota_order_detail' "
+                               "AND COLUMN_NAME='room_type_name'")
+                column = cursor.fetchone()
+                if column and column[0] and int(column[0]) < 500:
+                    cursor.execute(
+                        "ALTER TABLE `meituan_ota_order_detail` MODIFY `room_type_name` "
+                        "varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL"
+                    )
         finally:
             connection.close()
     if created:

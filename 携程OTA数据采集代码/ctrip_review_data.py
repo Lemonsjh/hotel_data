@@ -12,6 +12,7 @@ import requests
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
+from ctrip_common import check_login_response
 from ctrip_config import COOKIE, EXTRA_HEADERS, PLATFORM_SCOPE, USER_AGENT
 from ctrip_review_channels import collect_review_channels
 
@@ -89,7 +90,9 @@ class CtripClient:
             self.session.headers.update(EXTRA_HEADERS)
 
     def post_json(self, path_or_url: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
-        response = self.session.post(self._url(path_or_url), json=payload or {}, timeout=30)
+        url = self._url(path_or_url)
+        response = self.session.post(url, json=payload or {}, timeout=30)
+        check_login_response(response, url)
         response.raise_for_status()
         try:
             data = response.json()

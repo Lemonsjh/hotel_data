@@ -16,9 +16,11 @@ def check_main_login_url(url: object) -> None:
 
 
 def check_main_login_response(response, endpoint: str) -> None:
-    check_main_login_url(response.url)
-    if isinstance(response.status_code, int) and 300 <= response.status_code < 400:
-        if location := response.headers.get("Location"):
+    check_main_login_url(getattr(response, "url", None))
+    status_code = getattr(response, "status_code", None)
+    if isinstance(status_code, int) and 300 <= status_code < 400:
+        headers = getattr(response, "headers", None) or {}
+        if location := headers.get("Location"):
             check_main_login_url(urljoin(endpoint, location))
 
 

@@ -12,6 +12,7 @@ import requests
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
+from ctrip_common import check_login_response
 from ctrip_config import COOKIE, EXTRA_HEADERS, PLATFORM_SCOPE, USER_AGENT
 from ctrip_promotion_activity_performance_data import collect_rows as collect_performance_rows
 from ctrip_promotion_activity_performance_data import sync_rows as sync_performance_rows
@@ -86,6 +87,7 @@ class CtripPromotionClient:
 
     def query_promotion_batch(self, url: str = GET_PRO_BATCH_URL) -> dict[str, Any]:
         response = self.session.post(url, json=build_payload(), timeout=30)
+        check_login_response(response, url)
         response.raise_for_status()
         try:
             data = response.json()

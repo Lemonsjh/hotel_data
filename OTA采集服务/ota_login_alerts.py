@@ -1,6 +1,8 @@
 """Keep confirmed OTA login alerts across collection runs and panel refreshes."""
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import time
 from datetime import datetime, timedelta, timezone
@@ -13,6 +15,11 @@ SCOPES = {
     "meituan": ("meituan", ("me_cookie", "eb_cookie")),
     "meituan_promotion": ("meituan", ("me_cookie", "eb_cookie", "promotion_cookie")),
     "ctrip": ("ctrip", ("cookie",)),
+}
+COOLDOWN_SKIP_MARKERS = {
+    "meituan_promotion_performance": "promotion performance skipped:",
+    "meituan_video_upload_status": "video upload status skipped:",
+    "meituan_promotion_status": "promotion status skipped:",
 }
 AUTH_REQUIRED = re.compile(
     r"^(?:RuntimeError: )?OTA_AUTH_REQUIRED\[(meituan|meituan_promotion|ctrip)\]: ?", re.MULTILINE,
@@ -49,11 +56,21 @@ def _hotel(settings: dict, platform: str) -> list[str]:
     return [runner.internal_hotel_id(settings, platform), str((settings.get("mysql") or {}).get("database") or "")]
 
 
+def _cred_hash(settings: dict, scope: str) -> str:
+    platform, credentials = SCOPES[scope]
+    section = settings.get(platform) or {}
+    payload = [str(section.get(key) or "") for key in credentials]
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
 def load_alerts(settings: dict) -> dict[str, str]:
     alerts = {}
     for scope, record in _load_state().items():
         platform, _ = SCOPES[scope]
         if not (settings.get(platform) or {}).get("enabled", True) or record.get("hotel") != _hotel(settings, platform):
+            continue
+        stored_hash = record.get("cred_hash")
+        if stored_hash and stored_hash != _cred_hash(settings, scope):
             continue
         failures = record.get("failures") or {}
         if failures:
@@ -77,9 +94,12 @@ def _record(settings: dict, scopes: set[str], started: int, task: str, expired: 
                 previous, current = settings.get(platform) or {}, configured.get(platform) or {}
                 if hotel != _hotel(configured, platform) or any(previous.get(key) != current.get(key) for key in credentials):
                     continue
+                cred_hash = _cred_hash(configured, scope)
                 entry = state.get(scope, {})
-                if entry.get("hotel") != hotel:
-                    entry = {"hotel": hotel, "verified_at": 0, "failures": {}}
+                if entry.get("hotel") != hotel or (entry.get("cred_hash") and entry.get("cred_hash") != cred_hash):
+                    entry = {"hotel": hotel, "cred_hash": cred_hash, "verified_at": 0, "failures": {}}
+                else:
+                    entry["cred_hash"] = cred_hash
                 if started <= entry.get("verified_at", 0):
                     continue
                 failures = entry.setdefault("failures", {})
@@ -105,7 +125,8 @@ def record_task_result(settings: dict, platform: str, task: str, return_code: in
     if return_code:
         scopes.intersection_update(AUTH_REQUIRED.findall(output))
     else:
-        if task == "meituan_promotion_performance" and "promotion performance skipped:" in output:
+        skip_marker = COOLDOWN_SKIP_MARKERS.get(task)
+        if skip_marker and skip_marker in output:
             return
         state = _load_state()
         scopes = {scope for scope in scopes if task in state.get(scope, {}).get("failures", {})}

@@ -37,7 +37,7 @@ def check_writable(config: Path) -> None:
 
 
 @contextmanager
-def transaction(config: Path):
+def transaction(config: Path, *, timeout: float = 2.0):
     """Serialize cooperating writers, including threads in this panel process."""
     with _mutex:
         if getattr(_local, "depth", 0):
@@ -53,13 +53,21 @@ def transaction(config: Path):
             if not handle.tell():
                 handle.write(b"0")
                 handle.flush()
-            handle.seek(0)
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            deadline = time.monotonic() + max(0.0, float(timeout))
+            while True:
+                handle.seek(0)
+                try:
+                    if os.name == "nt":
+                        import msvcrt
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.05)
             _local.depth = 1
             try:
                 yield

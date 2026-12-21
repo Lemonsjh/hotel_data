@@ -42,26 +42,29 @@ def require_hotel_id() -> str:
 
 
 def request_json(client: FlowBrowserClient, endpoint: str) -> dict[str, Any]:
-    result = client.page.evaluate(
-        """async (url) => {
-            for (const method of ['GET', 'POST']) {
-                const response = await fetch(url, {
-                    method, credentials: 'include',
-                    headers: method === 'POST' ? {'Content-Type': 'application/json;charset=UTF-8'} : {},
-                    body: method === 'POST' ? '{}' : undefined,
-                });
-                const contentType = response.headers.get('content-type') || '';
-                const body = contentType.includes('application/json') ? await response.json() : null;
-                if (body && body.rcode === 0) return {body};
-            }
-            return {body: null};
-        }""",
-        f"{API_BASE}/{endpoint}",
-    )
-    payload = result.get("body") if isinstance(result, dict) else None
-    if not isinstance(payload, dict) or payload.get("rcode") != 0:
-        raise RuntimeError(f"Ctrip user-profile request failed: {endpoint}")
-    return payload
+    for attempt in range(2):
+        result = client.page.evaluate(
+            """async (url) => {
+                for (const method of ['POST', 'GET']) {
+                    const response = await fetch(url, {
+                        method, credentials: 'include',
+                        headers: method === 'POST' ? {'Content-Type': 'application/json;charset=UTF-8'} : {},
+                        body: method === 'POST' ? '{}' : undefined,
+                    });
+                    const contentType = response.headers.get('content-type') || '';
+                    const body = contentType.includes('application/json') ? await response.json() : null;
+                    if (body && body.rcode === 0) return {body};
+                }
+                return {body: null};
+            }""",
+            f"{API_BASE}/{endpoint}",
+        )
+        payload = result.get("body") if isinstance(result, dict) else None
+        if isinstance(payload, dict) and payload.get("rcode") == 0:
+            return payload
+        if attempt == 0:
+            client.page.wait_for_timeout(1000)
+    raise RuntimeError(f"Ctrip user-profile request failed: {endpoint}")
 
 
 def list_values(payload: dict[str, Any], endpoint: str) -> list[dict[str, Any]]:

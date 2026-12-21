@@ -55,3 +55,13 @@ class OtaLoginAlertPanelTests(unittest.TestCase):
         html = response.get_data(as_text=True)
         self.assertIn('id="config-meituan"', html)
         self.assertIn('id="config-ctrip"', html)
+
+    def test_non_status_page_also_displays_active_ota_login_alerts(self):
+        with (
+            patch.object(panel.runner, "load_settings", return_value={}),
+            patch.object(status_routes.ota_login_alerts, "load_alerts", return_value={"ctrip": "2026-12-20 17:40:00"}),
+        ):
+            response = panel.app.test_client().get("/config")
+        self.assertEqual(response.status_code, 200)
+        html = response.get_data(as_text=True)
+        self.assertIn("携程 OTA 登录已失效", html)

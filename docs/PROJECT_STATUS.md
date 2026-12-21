@@ -1,5 +1,25 @@
 # 项目当前进度（PROJECT_STATUS）
 
+修复实店（美团 ME 灰度门店）采集暴露的 4 项问题：`meituan_ota_order_detail.room_type_name` 由 `varchar(255)` 扩至 `varchar(500)`（含 `collection_schema.py` 自动扩列检查）；`meituan_goods_price_mapping.py` 优先使用美团新版 ME 房价/日历入口（`/ebooking/merchant/product/batch-price` 与 `/ebooking/merchant/product#/index`）并保留旧 EB 入口回退，同步修复 `meituan_promotion_status` 钟点房项；`meituan_promotion_status_checks.py` 将页面等待时间由 10 秒放宽至 25 秒以兼容 ME 外壳加载慢的商旅专享价/预约发票内页；`ctrip_user_profile_data.py` 改为优先 POST 并增加一次温和重试；`config_transaction.py` 为 Windows 文件锁增加最长 2 秒短退避重试，`panel.py` 手动识别酒店参数成功后自动清除登录助手残留旧警告。
+
+修复 OTA（美团、美团推广通、携程）登录过期提醒的滞留、误消与漏报问题：`ota_login_alerts.py` 新增凭据摘要比对（不落明文）并在 `browser_cookie_import.py` 扩展导入及 `panel.py` 手动更新 Cookie 后立即清除旧告警；补齐 `meituan_video_upload_status` / `meituan_promotion_status` 冷却跳过时不误消告警的保护；补齐剩余美团/携程采集脚本与携程余额接口的明确登录页跳转 / `status=303` 信号上报；`panel_common.page()` 同步在非状态页展示顶部 OTA 登录过期提醒。
+
+去呼呼直连映射（`quhuhu_pms/ota_mapping_report.py`、`OTA采集服务/quhuhu_mapping_view.py`）接入直连管理 `/exd/channelInfo/v1/listRoomStatusChannel.do` 与 `/exd/directSelling/roomType/v2/listRoomType.do`，自动采集携程与美团酒店（排除美团民宿）的直连绑定快照写入 `quhuhu_ota_room_mapping_snapshot`；通过 `ota_product_id` 精确反查 `ctrip_ota_goods_price_mapping` / `meituan_ota_goods_price_mapping` 的规范 `ota_room_type_id` 与 `room_type_name`，仅自动补齐缺失的 `hotel_room_type_mapping` 项并回填 7 张去呼呼 PMS 业务表的 `room_type_id`，严格保留已有人工映射、修改、合并与停用记录；OTA 商品表未采集前只存快照不猜测名称。房型映射页 `/room-mappings` 同步提供去呼呼直连快照展示与手动刷新按钮。
+
+去呼呼 JD02（`quhuhu_pms/guest_report.py`）接入宾客订单列表（`/api/guestOrderList/queryList.do`，`orderStatus=8` 离店、`searchDateType=CheckOutDate` 筛选昨日）并逐单调用 `/api/order/queryDetail.do` 读取 `stayGuestInfoList`，按主客人/同住人分别保存并复用 `pms_guest_storage.sync_guest_details` 按 `pms_quhuhu` 精确映射落库（保留 60 天）。`JD01`、`RS01`、`JD02` 三表 `order_id` 统一优先取纯渠道单号 `channelOrderNo`，为空时回退原生 `orderNo`。每日 05:00 后且夜审确认后执行，至此去呼呼 PMS 全套 9 个子采集脚本（房态双表、JD01、JY01、JY03、JL01、JL11、RS01、JD02、直连映射）已全部接入。
+
+去呼呼 RS01（`quhuhu_pms/revenue_report.py`）接入消费明细报表（`/api/report/queryAccountsDetail.do`，`debit=1`），按 `/api/accountInfo/queryDebitList.do` 中 `accountType=1` 房费科目提取明细，关联 `/api/guestOrderList/queryList.do`（缺失长住单回退 `/api/roomStatus/queryOrder.do`）补全订单号、房型与抵离时间，同单同房同科目多条冲调流水用 `source_payment_id` 区分。逐日与 JY01 核对房费和间夜后按 `pms_quhuhu` 精确映射写入；每日 05:00 后且夜审确认后执行，首次 30 天、后续昨日，保留 400 天。
+
+去呼呼 JD01（`quhuhu_pms/booking_report.py`）接入宾客订单列表（`/api/guestOrderList/queryList.do`，`queryType=0` 全状态、`searchDateType=CheckInDate`、`pageSize=50`），登录时自动识别并注入 `hotelNo`。首次分两段抓含今天的近 30 天及未来 30 天，后续每轮刷新今天至未来 30 天；单号保持原值、同单多间逐行保留、合法空结果正常完成，复用 `bdx_pms.booking_storage` 按预计/实际抵店日期替换并保留 90 天。
+
+去呼呼 JL01（`quhuhu_pms/room_performance_report.py`）与 JL11（`quhuhu_pms/classification_report.py`）均接入综合营业日报-房型（`/api/report/queryComprehensiveDailyByRoomType.do`），与同区间 JY01 合计及表尾总计三方核对总房、间夜、房费后按 `pms_quhuhu` 精确映射落库。JL01 仅采昨日并匹配 `/api/roomType/queryAll.do` 房型编号（保留 400 天）；JL11 采最近 30 个完整营业日房型汇总（含过夜房数与过夜出租率）并替换最新快照。两者均在每日 05:00 后且夜审确认后执行。
+
+去呼呼 JY03（`quhuhu_pms/monthly_report.py`）接入综合营业日报（`/api/report/queryComprehensiveDaily.do`），不论本年还是去年同期均按目标截止日读取 `dataOfCurMonth`（避免 `dataOfMonthLastYear` 在当月未满月时返回去年全月口径）。首次采当年 1 月至昨日所属月并为其中最近 3 月补去年同期（元旦只采上年 12 月及同期），日常刷新昨日所属月及去年同期；每日 05:00 后且夜审确认后执行，复用 `bdx_pms.monthly_storage` 写入并按月保留 36 个月。
+
+去呼呼 JY01（`quhuhu_pms/daily_report.py`）已接入综合营业数据表（`/api/report/queryComprehensiveByDate.do`），写入全店总营业指标（`dimension_type/name = "总营业指标"`，含总房、间夜、房费、出租率、ADR、RevPAR、已售与空房数）。每日北京时间 05:00 后且 `/api/nightAudit/query.do` 确认昨日夜审完成后执行（否则 `SKIP` 下轮重试）；首次回补最近 30 个完整营业日，日常增量采昨日，逐日合计核对表尾合计行并与房型日报总计交叉对账，保留 400 天。
+
+新增去呼呼 PMS（`quhuhu`）账号密码自动登录、配置页接入与当天房态采集：按官网前端协议实现纯标准库 1024-bit RSA PKCS#1 v1.5 加密登录（`OTA采集服务/quhuhu_login.py`，Cookie 值按 `js-cookie` 做 URL 编码，触发图形验证码 `1503` 时安全报错不绕过）。每轮 `pms_fetch` 通过 `quhuhu_pms/collector.py` 采集当日房态，综合房间列表、可售房型统计、在住/预抵订单（含未排房补齐）、停用/锁房及远期库存/出租率核对，按房型校验“可售 + 已售 + 停用 - 超订 = 总房”后同一事务写入 `pms_room_type_forecast` 和 `pms_room_type_hourly_status`，按 `pms_quhuhu` 精确映射，来源记为 `PMS（去呼呼）`。已完成实店只读对账验证（未写正式库）。
+
 美团促销状态的公益流量内页经登录跳转实测约 22 秒才显示“权益生效中”，超过原有约 10 秒的等待时间。仅公益流量菜单及点击后的状态检查分别延长至最多 40 秒，识别到结果立即返回，不重复点击或刷新。超时仍保留原值，任务冷却不变。
 
 美团单 PMS JY03 对齐住哲云。首次取本年截至昨日的可用月份及其中最近三个月的去年同期，后续仅刷新昨日所属月及去年同期，元旦只处理上年十二月及同期。JY05 提供月报，去年同期未满月时按 JY03 日报累计并重算比率，无数据跳过同期，日期残缺时不写入。05:00 前跳过不记成功。美团＋Rezen 保持原规则。

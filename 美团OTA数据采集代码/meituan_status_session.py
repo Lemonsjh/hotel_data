@@ -6,6 +6,7 @@ from playwright.sync_api import sync_playwright
 from meituan_config import (
     MEITUAN_EB_COOKIE, MEITUAN_ME_COOKIE, MEITUAN_HIGHLIGHTS_COOKIE, MEITUAN_PUBLIC_WELFARE_COOKIE,
 )
+from meituan_login_detection import check_main_login_url
 from meituan_page_capture import cookie_entries, load_login_session
 
 
@@ -41,6 +42,7 @@ def status_page(url):
         try:
             page = context.new_page()
             page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+            check_main_login_url(page.url)
             yield page
         finally:
             try:

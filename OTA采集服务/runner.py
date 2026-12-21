@@ -152,6 +152,7 @@ def load_settings() -> dict[str, Any]:
     for key, defaults in (("foxhis", pms_providers.FOXHIS_DEFAULTS),
                           ("huiyun", pms_providers.HUIYUN_DEFAULTS),
                           ("bdx", pms_providers.BDX_DEFAULTS),
+                          ("quhuhu", pms_providers.QUHUHU_DEFAULTS),
                           ("xuanzhu", pms_providers.XUANZHU_DEFAULTS),
                           ("zhuzher", pms_providers.ZHUZHER_DEFAULTS),
                           ("yolo", pms_providers.YOLO_DEFAULTS),
@@ -494,6 +495,11 @@ def build_env(settings: dict[str, Any], platform: str | None = None) -> dict[str
         for key in ("hotel_code", "username", "hotel_name"):
             env[f"BDX_PMS_{key.upper()}"] = str(config.get(key) or "").strip()
         env["BDX_PMS_PASSWORD"] = str(config.get("password") or "")
+    if platform == "quhuhu":
+        config = settings.get("quhuhu") or {}
+        for key in ("username", "hotel_name"):
+            env[f"QUHUHU_PMS_{key.upper()}"] = str(config.get(key) or "").strip()
+        env["QUHUHU_PMS_PASSWORD"] = str(config.get("password") or "")
     if platform in {"xuanzhu", "zhuzher"}:
         config = settings.get(platform) or {}
         for field in ("cookie", "hotel_code", "hotel_name"):
@@ -758,7 +764,7 @@ def first_error_line(output: str) -> str:
 
 
 def enrich_room_type_ids(name: str, settings: dict[str, Any], log_path: Path) -> None:
-    if name == "pms_fetch" and active_pms_provider(settings) in {"meituan_pms", "huiyun", "rezen", "meituan_rezen", "bdx", "xuanzhu", "zhuzher"}:
+    if name == "pms_fetch" and active_pms_provider(settings) in {"meituan_pms", "huiyun", "rezen", "meituan_rezen", "bdx", "quhuhu", "xuanzhu", "zhuzher"}:
         return  # 这些平台在各自写入器中精确映射。
     try:
         product_message = ""
@@ -893,6 +899,9 @@ def config_warnings(settings: dict[str, Any]) -> list[str]:
     bdx = settings.get("bdx") or {}
     if bdx.get("enabled") and not all(bdx.get(key) for key in ("hotel_code", "username", "password")):
         warnings.append("北斗星 PMS 缺少酒店编号、账号或密码，请先在配置页登录并保存。")
+    quhuhu = settings.get("quhuhu") or {}
+    if quhuhu.get("enabled") and not all(quhuhu.get(key) for key in ("username", "password")):
+        warnings.append("去呼呼 PMS 缺少账号或密码，请先在配置页登录并保存。")
     if not dual and (settings.get("rezen") or {}).get("enabled", False) and not (settings.get("rezen") or {}).get("hotel_name"):
         warnings.append("Rezen hotel_name is empty; collection cannot run.")
     if dual and not (settings.get("rezen") or {}).get("hotel_code"):

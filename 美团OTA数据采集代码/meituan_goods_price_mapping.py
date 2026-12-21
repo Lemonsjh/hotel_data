@@ -30,9 +30,11 @@ CALC_PRICE_URL = os.environ.get("MEITUAN_CALC_PRICE_URL", "").strip()
 PRICE_STATUS_URL = os.environ.get("MEITUAN_PRICE_STATUS_URL", "").strip()
 PRICE_STATUS_PAYLOAD_PATH = os.environ.get("MEITUAN_PRICE_STATUS_PAYLOAD_FILE", "").strip()
 DEFAULT_PRICE_STATUS_PAYLOAD_FILE = Path(PRICE_STATUS_PAYLOAD_PATH) if PRICE_STATUS_PAYLOAD_PATH else None
-GOODS_PAGE_URL = "https://eb.meituan.com/ebooking/product-me/index.html#/price"
+GOODS_PAGE_URL = "https://me.meituan.com/ebooking/merchant/product/batch-price"
+FALLBACK_GOODS_PAGE_URL = "https://eb.meituan.com/ebooking/product-me/index.html#/price"
 GOODS_API_PATH = "/queryListAndTag"
-PRICE_STATUS_PAGE_URL = "https://eb.meituan.com/ebooking/product-me/index.html#/calendar"
+PRICE_STATUS_PAGE_URL = "https://me.meituan.com/ebooking/merchant/product#/index"
+FALLBACK_PRICE_STATUS_PAGE_URL = "https://eb.meituan.com/ebooking/product-me/index.html#/calendar"
 PRICE_STATUS_API_PATH = "/queryPriceInventoryStatusInfo"
 HOUR_ROOM_RE = re.compile(r"-[0-9]+([.][0-9]+)?小时-")
 
@@ -71,14 +73,20 @@ class MeituanGoodsClient:
             self.session.headers["Cookie"] = cookie.strip()
 
     def query_goods(self) -> dict[str, Any]:
-        payload = capture_json_responses(
-            GOODS_PAGE_URL,
-            {"goods": GOODS_API_PATH},
-            cookies_by_url={
-                "https://me.meituan.com/": MEITUAN_ME_COOKIE,
-                "https://eb.meituan.com/": MEITUAN_EB_COOKIE,
-            },
-        )["goods"]
+        cookies = {
+            "https://me.meituan.com/": MEITUAN_ME_COOKIE,
+            "https://eb.meituan.com/": MEITUAN_EB_COOKIE,
+        }
+        try:
+            payload = capture_json_responses(
+                GOODS_PAGE_URL, {"goods": GOODS_API_PATH}, cookies_by_url=cookies,
+            )["goods"]
+        except RuntimeError as exc:
+            if "Page did not return expected responses" not in str(exc):
+                raise
+            payload = capture_json_responses(
+                FALLBACK_GOODS_PAGE_URL, {"goods": GOODS_API_PATH}, cookies_by_url=cookies,
+            )["goods"]
         if payload.get("code") not in (0, 10000, "0", "10000"):
             raise RuntimeError({"code": payload.get("code"), "error": payload.get("error")})
         data = payload.get("data")
@@ -103,15 +111,21 @@ class MeituanGoodsClient:
         return None
 
     def query_price_status(self, goods_data: dict[str, Any], price_status_url: str, business_date: str) -> list[Any]:
-        payload = capture_json_response_with_payload(
-            PRICE_STATUS_PAGE_URL,
-            PRICE_STATUS_API_PATH,
-            build_price_status_payload(goods_data, business_date),
-            cookies_by_url={
-                "https://me.meituan.com/": MEITUAN_ME_COOKIE,
-                "https://eb.meituan.com/": MEITUAN_EB_COOKIE,
-            },
-        )
+        cookies = {
+            "https://me.meituan.com/": MEITUAN_ME_COOKIE,
+            "https://eb.meituan.com/": MEITUAN_EB_COOKIE,
+        }
+        req_payload = build_price_status_payload(goods_data, business_date)
+        try:
+            payload = capture_json_response_with_payload(
+                PRICE_STATUS_PAGE_URL, PRICE_STATUS_API_PATH, req_payload, cookies_by_url=cookies,
+            )
+        except RuntimeError as exc:
+            if "Page did not return expected responses" not in str(exc):
+                raise
+            payload = capture_json_response_with_payload(
+                FALLBACK_PRICE_STATUS_PAGE_URL, PRICE_STATUS_API_PATH, req_payload, cookies_by_url=cookies,
+            )
         if payload.get("code") not in (0, 10000, "0", "10000"):
             raise RuntimeError({"code": payload.get("code"), "error": payload.get("error")})
         data = payload.get("data")

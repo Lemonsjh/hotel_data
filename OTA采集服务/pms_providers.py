@@ -31,6 +31,7 @@ HUIYUN_DEFAULTS = {
     "client_path": "C:/CshisNetProgram/Main/MainShellApp.exe",
 }
 BDX_DEFAULTS = {"enabled": False, "hotel_code": "", "username": "", "password": "", "hotel_name": ""}
+QUHUHU_DEFAULTS = {"enabled": False, "username": "", "password": "", "hotel_name": ""}
 XUANZHU_DEFAULTS = {"enabled": False, "hotel_name": "", "hotel_code": "", "cookie": ""}
 ZHUZHER_DEFAULTS = {"enabled": False, "cookie": "", "report_cookie": "", "hotel_code": "", "hotel_name": ""}
 YOLO_DEFAULTS = {
@@ -205,6 +206,18 @@ PMS_PROVIDERS: dict[str, dict[str, Any]] = {
                     ("bdx", "revenue_report.py", []), ("bdx", "guest_report.py", [])],
         "probe_action": "", "channel": "http",
     },
+    "quhuhu": {
+        "label": "去呼呼 PMS", "short_label": "去呼呼",
+        "platform": "quhuhu", "config_key": "quhuhu", "card_key": "quhuhu", "badge": "QUHUHU PMS",
+        "default_code_dir": "quhuhu_pms", "cwd_from_script": False,
+        "entry_script": "", "entry_args": [], "timeout_seconds": 120,
+        "scripts": [("quhuhu", "ota_mapping_report.py", []), ("quhuhu", "collector.py", []),
+                    ("quhuhu", "booking_report.py", []), ("quhuhu", "daily_report.py", []),
+                    ("quhuhu", "monthly_report.py", []), ("quhuhu", "room_performance_report.py", []),
+                    ("quhuhu", "classification_report.py", []), ("quhuhu", "revenue_report.py", []),
+                    ("quhuhu", "guest_report.py", [])],
+        "probe_action": "", "channel": "http",
+    },
     "xuanzhu": {
         "label": "选住 PMS", "short_label": "选住 PMS",
         "platform": "xuanzhu", "config_key": "xuanzhu", "card_key": "xuanzhu", "badge": "XUANZHU PMS",
@@ -349,6 +362,8 @@ def task_is_available(name: str, platform: str, settings: dict[str, Any]) -> boo
         target = zhuzher_target(settings)
         if not all(target) or settings["zhuzher"].get("confirmed_target") != target:
             return False
+    if spec["scripts"] is not None and not spec["scripts"]:
+        return False
     # 与改造前一致：未显式配置 enabled 时，只有默认平台视为启用
     return (settings.get(spec["config_key"]) or {}).get("enabled", provider == DEFAULT_PROVIDER)
 
@@ -361,6 +376,8 @@ def task_unavailable_reason(name: str, platform: str, settings: dict[str, Any]) 
         label = spec["label"]
         if spec["platform"] == "zhuzher" and settings.get("zhuzher", {}).get("enabled"):
             return "请登录住哲云，核对门店、酒店 ID 和目标数据库后保存配置"
+        if spec["scripts"] is not None and not spec["scripts"] and (settings.get(spec["config_key"]) or {}).get("enabled"):
+            return f"{label}报表采集尚未接入，当前仅支持登录验证"
     else:
         label = {"meituan": "美团", "ctrip": "携程"}.get(platform, platform)
     return f"{label}采集已禁用，请先在配置页启用"
@@ -371,7 +388,7 @@ def task_specs(name: str, settings: dict[str, Any]) -> list[tuple[str, str, list
     if name != "pms_fetch":
         return None
     spec = PMS_PROVIDERS[active_pms_provider(settings)]
-    if spec["scripts"]:
+    if spec["scripts"] is not None:
         scripts = spec["scripts"]
         if active_pms_provider(settings) == "foxhis":
             foxhis = settings.get("foxhis") or {}

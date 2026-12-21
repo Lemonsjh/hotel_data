@@ -345,6 +345,14 @@ CONFIG_SECTIONS = [
             ("bdx.password", "密码", True, False),
         ],
     },
+    {
+        "key": "quhuhu",
+        "title": "PMS（去呼呼）",
+        "fields": [
+            ("quhuhu.username", "账号", False, False),
+            ("quhuhu.password", "密码", True, False),
+        ],
+    },
     {"key": "xuanzhu", "title": "PMS（选住）", "fields": []},
     {"key": "zhuzher", "title": "PMS（住哲云）", "fields": [],
      "hint": "每轮采集当日房态，每天 05:00 后采集经营日报和房型经营日报。登录后核对门店、酒店 ID 和目标数据库，点击「保存全部配置」后启用。"},
@@ -376,4 +384,4 @@ NUMBER_FIELDS = {
     "rezen.view_days",
 }
 
-SHORT_SECRET_FIELDS = {"mysql.password", "pms.password", "foxhis.password", "bdx.password"}
+SHORT_SECRET_FIELDS = {"mysql.password", "pms.password", "foxhis.password", "bdx.password", "quhuhu.password"}

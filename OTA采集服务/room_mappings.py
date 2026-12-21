@@ -6,10 +6,13 @@ from urllib.parse import urlencode
 
 from flask import redirect, request
 
+import quhuhu_mapping_view
 import room_mapping_store as store
 import room_type_enrichment
 import runner
 import xuanzhu_mapping_view as direct_mapping
+
+DIRECT_MAPPING_VIEWS = {"xuanzhu": direct_mapping, "quhuhu": quhuhu_mapping_view}
 
 
 def esc(value: Any) -> str:
@@ -250,17 +253,19 @@ def register(app, page_func) -> None:
         direct = ""
         try:
             snapshots = {}
-            if runner.active_pms_provider(settings) == "xuanzhu":
-                snapshots = direct_mapping.load(settings)
-                direct = direct_mapping.render(snapshots)
+            provider = runner.active_pms_provider(settings)
+            direct_view = DIRECT_MAPPING_VIEWS.get(provider)
+            if direct_view is not None:
+                snapshots = direct_view.load(settings)
+                direct = direct_view.render(snapshots)
             mapping_rows = store.list_pms_mapping_rows(settings)
             pms_hotels, pms_names, meituan_names, ctrip_names = store.room_options(settings)
             sides = store.side_room_options(settings)
             hotel_id = str(request.args.get("hotel_id", "")).strip()
             room_id = str(request.args.get("edit", "")).strip()
-            selected = direct_mapping.selected_binding(snapshots, request.args)
+            selected = direct_view.selected_binding(snapshots, request.args) if direct_view is not None else None
             if selected and not room_id:
-                hotel_id = runner.internal_hotel_id(settings, "xuanzhu")
+                hotel_id = runner.internal_hotel_id(settings, provider)
                 pms_name = selected[1]["pms_room_type_name"]
                 existing = {row["room_type_id"] for row in mapping_rows
                             if row["hotel_id"] == hotel_id and row["pms_room_type_name"] == pms_name}
@@ -281,9 +286,9 @@ def register(app, page_func) -> None:
                 )
                 if not item.get(store.PMS_ALIASES_FIELD) and item.get("pms_room_type_name"):
                     item[store.PMS_ALIASES_FIELD] = [item["pms_room_type_name"]]
-            if selected and (not item or selected[1]["pms_room_type_name"] in item[store.PMS_ALIASES_FIELD]):
+            if selected and direct_view is not None and (not item or selected[1]["pms_room_type_name"] in item[store.PMS_ALIASES_FIELD]):
                 target = item or default
-                direct_mapping.suggest(target, snapshots, selected)
+                direct_view.suggest(target, snapshots, selected)
                 pms_names = list(dict.fromkeys([*pms_names, target["pms_room_type_name"]]))
             return _render_page(
                 page_func,
@@ -314,6 +319,31 @@ def register(app, page_func) -> None:
             messages["notice"] = "直连映射已更新，" + "，".join(f"{label} {count} 条" for label, count in updated.items())
         if stats.get("aliases"):
             messages["notice"] = "，".join(filter(None, (messages.get("notice"), f"新增 {stats['aliases']} 个统一房型")))
+        if errors:
+            messages["error"] = "；".join(f"{label}保留旧快照：{error}" for label, error in errors.items())
+        return _back(**messages)
+
+    @app.post("/room-mappings/quhuhu/refresh")
+    def room_mappings_quhuhu_refresh():
+        settings = runner.load_settings()
+        if runner.active_pms_provider(settings) != "quhuhu":
+            return _back(error="当前 PMS 平台不是去呼呼")
+        try:
+            updated, errors, stats = quhuhu_mapping_view.refresh(settings)
+        except Exception as exc:
+            return _back(error=store.error_message(exc))
+        messages = {}
+        if updated:
+            messages["notice"] = "直连映射已更新，" + "，".join(f"{label} {count} 条" for label, count in updated.items())
+        extra = []
+        if stats.get("aliases"):
+            extra.append(f"新增 {stats['aliases']} 个统一房型")
+        if stats.get("bases"):
+            extra.append(f"补充 {stats['bases']} 个渠道房型")
+        if stats.get("products"):
+            extra.append(f"补充 {stats['products']} 个渠道商品")
+        if extra:
+            messages["notice"] = "，".join(filter(None, (messages.get("notice"), *extra)))
         if errors:
             messages["error"] = "；".join(f"{label}保留旧快照：{error}" for label, error in errors.items())
         return _back(**messages)

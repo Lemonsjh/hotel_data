@@ -13,6 +13,7 @@ import requests
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
+from ctrip_common import check_login_response
 from ctrip_config import COOKIE, EXTRA_HEADERS, PLATFORM_SCOPE, USER_AGENT
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -68,6 +69,7 @@ class CtripGoodsClient:
 
     def query_goods(self) -> dict[str, Any]:
         response = self.session.post(self.query_url, json={}, timeout=30)
+        check_login_response(response, self.query_url)
         response.raise_for_status()
         payload = response.json()
         if not isinstance(payload, dict):
@@ -93,6 +95,7 @@ class CtripGoodsClient:
             ],
         }
         response = self.session.post(INVENTORY_URL, json=payload, timeout=30)
+        check_login_response(response, INVENTORY_URL)
         response.raise_for_status()
         payload = response.json()
         if payload.get("code") != 200:

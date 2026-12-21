@@ -103,6 +103,22 @@ class OtaLoginAlertTests(unittest.TestCase):
             self.report("meituan_business", return_code=0)
         self.assertIn("meituan", alerts.load_alerts(self.settings))
 
+    def test_video_and_promotion_status_cooldown_skips_preserve_alerts(self):
+        self.report("meituan_video_upload_status", "RuntimeError: OTA_AUTH_REQUIRED[meituan]: login page")
+        self.report("meituan_promotion_status", "RuntimeError: OTA_AUTH_REQUIRED[meituan]: login page")
+        self.report("meituan_video_upload_status", "video upload status skipped: cooldown active; reason=failure", return_code=0)
+        self.report("meituan_promotion_status", "promotion status skipped: cooldown active; reason=failure", return_code=0)
+        self.assertEqual(set(alerts.load_alerts(self.settings)), {"meituan"})
+
+    def test_updating_credentials_hides_stale_alert_immediately(self):
+        self.report("meituan_business", "RuntimeError: OTA_AUTH_REQUIRED[meituan]: login page")
+        self.report("ctrip_business", "RuntimeError: OTA_AUTH_REQUIRED[ctrip]: login page")
+        self.assertEqual(set(alerts.load_alerts(self.settings)), {"meituan", "ctrip"})
+        updated = deepcopy(self.settings)
+        updated["meituan"]["eb_cookie"] = "fresh-eb"
+        self.assertEqual(set(alerts.load_alerts(updated)), {"ctrip"})
+        self.assertNotIn("fake-", alerts.state_path().read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -172,6 +172,8 @@ class CookieImport:
             return self._public(self.get(identifier, owner))
 
     def commit(self, identifier, owner, confirmed):
+        saved_settings = None
+        clear_scopes = []
         with self.lock, config_tx.transaction(runner.CONFIG_PATH):
             job = self.get(identifier, owner)
             if job["state"] != "ready" or confirmed is not True:
@@ -188,13 +190,19 @@ class CookieImport:
                 current.update({key: value for key, value in job["headers"].items() if value})
                 current.update(job["identity"])
                 runner.save_json(runner.CONFIG_PATH, settings)
+            saved_settings = settings
+            clear_scopes = ["meituan"] + (["meituan_promotion"] if job["headers"].get("promotion_cookie") else [])
             result = self._public(job)
             result.update(state="saved", message="登录配置已保存；未启动采集，未修改任务或数据库配置")
             config_tx.release(runner.CONFIG_PATH, job["id"])
             self.job = None
             if self.timer:
                 self.timer.cancel()
-            return result
+        if saved_settings is not None:
+            import ota_login_alerts
+            for scope in clear_scopes:
+                ota_login_alerts.record_verified_login(saved_settings, scope)
+        return result
 
     def cancel(self, identifier=None, owner=None):
         with self.lock, config_tx.transaction(runner.CONFIG_PATH):

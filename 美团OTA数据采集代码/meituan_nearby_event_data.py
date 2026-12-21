@@ -14,6 +14,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from meituan_config import HOTEL_NAME, MEITUAN_EB_COOKIE, POI_ID, USER_AGENT
+from meituan_login_detection import check_main_login_response
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ota_mysql_writer import OUTPUT_DIR, sync_table
@@ -64,6 +65,7 @@ class MeituanNearbyEventClient:
 
     def fetch(self) -> dict[str, Any]:
         response = self.session.get(self.url, timeout=30)
+        check_main_login_response(response, self.url)
         response.raise_for_status()
         payload = response.json()
         if payload.get("status") != 0:

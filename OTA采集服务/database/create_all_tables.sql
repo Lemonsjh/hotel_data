@@ -675,6 +675,16 @@ CREATE TABLE IF NOT EXISTS `xuanzhu_ota_room_mapping_snapshot` (
   PRIMARY KEY (`hotel_id`,`channel`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='选住 OTA 直连房型绑定最新快照';
 
+-- Table: quhuhu_ota_room_mapping_snapshot
+CREATE TABLE IF NOT EXISTS `quhuhu_ota_room_mapping_snapshot` (
+  `hotel_id` varchar(100) NOT NULL,
+  `channel` varchar(16) NOT NULL,
+  `hotel_code` varchar(64) NOT NULL COMMENT '已核对的去呼呼门店编号 hotelNo',
+  `snapshot_time` datetime(6) NOT NULL COMMENT '北京时间',
+  `bindings` json NOT NULL COMMENT '该渠道本批次全部已绑定的房型商品，空数组表示没有已绑定房型',
+  PRIMARY KEY (`hotel_id`,`channel`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='去呼呼 OTA 直连房型商品绑定最新快照';
+
 -- Table: jd01_booking_detail
 CREATE TABLE IF NOT EXISTS `jd01_booking_detail` (
   `id` bigint NOT NULL AUTO_INCREMENT,
@@ -1342,7 +1352,7 @@ CREATE TABLE IF NOT EXISTS `meituan_ota_order_detail` (
   `arrival_date` date DEFAULT NULL,
   `departure_date` date DEFAULT NULL,
   `room_id` varchar(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
-  `room_type_name` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `room_type_name` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `goods_id` varchar(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `room_quantity` int DEFAULT NULL,
   `order_price` decimal(14,2) DEFAULT NULL,

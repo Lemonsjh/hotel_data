@@ -11,6 +11,7 @@ from typing import Any
 import requests
 
 from meituan_config import BIZ_ACCOUNT_ID, MEITUAN_EB_COOKIE, PARTNER_ID, POI_ID, USER_AGENT
+from meituan_login_detection import check_main_login_response
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ota_mysql_writer import OUTPUT_DIR, sync_meituan_scan_orders
@@ -58,6 +59,7 @@ def request_page(start_date: date, end_date: date, page_number: int) -> dict[str
         },
         timeout=30,
     )
+    check_main_login_response(response, API_URL)
     response.raise_for_status()
     payload = response.json()
     status = payload.get("status")

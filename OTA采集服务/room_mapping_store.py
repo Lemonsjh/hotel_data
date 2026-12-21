@@ -20,6 +20,7 @@ PMS_HUIYUN_PLATFORM = "pms_huiyun"
 PMS_REZEN_PLATFORM = "pms_rezen"
 PMS_YOLO_PLATFORM = "pms_yolo"
 PMS_BDX_PLATFORM = "pms_bdx"
+PMS_QUHUHU_PLATFORM = "pms_quhuhu"
 PMS_XUANZHU_PLATFORM = "pms_xuanzhu"
 PMS_ZHUZHER_PLATFORM = "pms_zhuzher"
 PMS_PLATFORM = PMS_BYH_PLATFORM
@@ -30,7 +31,7 @@ MEITUAN_PLATFORM = "meituan"
 CTRIP_PLATFORM = "ctrip"
 PMS_PLATFORMS = (PMS_BYH_PLATFORM, PMS_BYPMS_PLATFORM, PMS_FOXHIS_PLATFORM, PMS_MEITUAN_PLATFORM,
                  PMS_HUIYUN_PLATFORM, PMS_REZEN_PLATFORM, PMS_YOLO_PLATFORM, PMS_BDX_PLATFORM,
-                 PMS_XUANZHU_PLATFORM, PMS_ZHUZHER_PLATFORM)
+                 PMS_QUHUHU_PLATFORM, PMS_XUANZHU_PLATFORM, PMS_ZHUZHER_PLATFORM)
 BASE_PLATFORMS = (*PMS_PLATFORMS, MEITUAN_PLATFORM, CTRIP_PLATFORM)
 PRODUCT_PLATFORMS = {
     MEITUAN_PLATFORM: ("美团", "meituan"),
@@ -69,6 +70,7 @@ def active_pms_platform(settings: dict[str, Any]) -> str:
             "meituan_pms": PMS_MEITUAN_PLATFORM, "meituan_rezen": PMS_MEITUAN_PLATFORM,
             "rezen": PMS_REZEN_PLATFORM, "huiyun": PMS_HUIYUN_PLATFORM,
             "yolo": PMS_YOLO_PLATFORM, "bdx": PMS_BDX_PLATFORM,
+            "quhuhu": PMS_QUHUHU_PLATFORM,
             "xuanzhu": PMS_XUANZHU_PLATFORM, "zhuzher": PMS_ZHUZHER_PLATFORM}.get(provider, PMS_BYH_PLATFORM)
 
 
@@ -84,7 +86,8 @@ def defaults(settings: dict[str, Any]) -> dict[str, Any]:
     pms_key = {PMS_BYPMS_PLATFORM: "bypms", PMS_FOXHIS_PLATFORM: "foxhis",
                PMS_MEITUAN_PLATFORM: "meituan_pms", PMS_HUIYUN_PLATFORM: "huiyun",
                PMS_REZEN_PLATFORM: "rezen", PMS_YOLO_PLATFORM: "yolo",
-               PMS_BDX_PLATFORM: "bdx", PMS_XUANZHU_PLATFORM: "xuanzhu",
+               PMS_BDX_PLATFORM: "bdx", PMS_QUHUHU_PLATFORM: "quhuhu",
+               PMS_XUANZHU_PLATFORM: "xuanzhu",
                PMS_ZHUZHER_PLATFORM: "zhuzher"}.get(active_pms_platform(settings), "pms")
     return {
         "hotel_id": str(settings.get("hotel", {}).get("hotel_id", "")).strip(),
@@ -165,7 +168,8 @@ def forecast_source_label(settings: dict[str, Any]) -> str | None:
             PMS_MEITUAN_PLATFORM: "PMS（美团）", PMS_HUIYUN_PLATFORM: "PMS（慧云）",
             PMS_REZEN_PLATFORM: "PMS（Rezen）",
             PMS_YOLO_PLATFORM: YOLO_SOURCE_LABEL,
-            PMS_BDX_PLATFORM: "PMS（北斗星）", PMS_XUANZHU_PLATFORM: "PMS（选住）",
+            PMS_BDX_PLATFORM: "PMS（北斗星）", PMS_QUHUHU_PLATFORM: "PMS（去呼呼）",
+            PMS_XUANZHU_PLATFORM: "PMS（选住）",
             PMS_ZHUZHER_PLATFORM: "PMS（住哲云）"}.get(active_pms_platform(settings))
 
 

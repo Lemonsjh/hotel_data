@@ -12,6 +12,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
 from meituan_config import MEITUAN_EB_COOKIE, MEITUAN_ME_COOKIE
+from meituan_login_detection import check_main_login_url
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ota_mysql_writer import OUTPUT_DIR, sync_user_source_history
@@ -73,6 +74,7 @@ def collect() -> tuple[list[object], dict[str, float]]:
                 context.add_cookies(cookies)
                 page = context.new_page()
                 page.goto(APP_URL, wait_until="domcontentloaded", timeout=60_000)
+                check_main_login_url(page.url)
                 page.get_by_text("人群分析", exact=True).click(timeout=30_000)
                 page.get_by_role("button", name="近30天", exact=True).click(timeout=30_000)
                 page.get_by_text("本地用户占比", exact=True).wait_for(timeout=30_000)

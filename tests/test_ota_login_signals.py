@@ -67,6 +67,29 @@ class OtaLoginSignalsTests(unittest.TestCase):
             client.post_json("/api", {})
         self.assertNotIn("private", str(error.exception))
 
+    def test_meituan_video_status_303_and_ctrip_302_redirect_emit_auth_required(self):
+        import ctrip_common
+        import meituan_video_upload_status_data
+        sys.path.insert(0, str(ROOT / "OTA采集服务"))
+        import promotion_balance
+
+        with self.assertRaisesRegex(RuntimeError, r"OTA_AUTH_REQUIRED\[meituan\]"):
+            meituan_video_upload_status_data.video_rows_from_payload({"status": 303})
+
+        redir_login = Mock(url="https://ebooking.ctrip.com/api", status_code=302,
+                           headers={"Location": "/login/index.html?from=api"})
+        with self.assertRaisesRegex(RuntimeError, r"OTA_AUTH_REQUIRED\[ctrip\]"):
+            ctrip_common.check_login_response(redir_login, "https://ebooking.ctrip.com/api")
+
+        redir_other = Mock(url="https://ebooking.ctrip.com/api", status_code=302,
+                           headers={"Location": "/security/verify"})
+        ctrip_common.check_login_response(redir_other, "https://ebooking.ctrip.com/api")
+
+        with patch.dict("os.environ", {"CTRIP_COOKIE": "fake-cookie"}), \
+             patch.object(promotion_balance.requests, "post", return_value=redir_login):
+            with self.assertRaisesRegex(RuntimeError, r"OTA_AUTH_REQUIRED\[ctrip\]"):
+                promotion_balance.fetch_balance("ctrip")
+
 
 if __name__ == "__main__":
     unittest.main()

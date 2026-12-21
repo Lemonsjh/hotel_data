@@ -124,7 +124,7 @@ def video_rows_from_payload(payload: Any) -> list[tuple[str, int, int]]:
         raise RuntimeError("Meituan video task response is invalid")
     status = payload.get("status")
     if status == 303:
-        raise RuntimeError("美团视频接口未登录（tdc.meituan.com，status=303）；请更新当前账号的 EB Cookie 或重新完成美团登录")
+        raise RuntimeError("OTA_AUTH_REQUIRED[meituan]: 美团视频接口未登录（tdc.meituan.com，status=303）；请更新当前账号的 EB Cookie 或重新完成美团登录")
     if status != 0 or not isinstance(payload.get("data"), dict):
         raise RuntimeError(f"Meituan video task response is invalid: status={status}")
 

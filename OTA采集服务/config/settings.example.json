@@ -133,6 +133,12 @@
     "password": "",
     "hotel_name": ""
   },
+  "quhuhu": {
+    "enabled": false,
+    "username": "",
+    "password": "",
+    "hotel_name": ""
+  },
   "xuanzhu": {
     "enabled": false,
     "hotel_name": "",

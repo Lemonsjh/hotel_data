@@ -21,6 +21,7 @@ from flask import Flask, jsonify, redirect, request, url_for
 from requests import Session
 
 import bdx_login
+import quhuhu_login
 from config_schema import (
     CONFIG_SECTIONS,
     NUMBER_FIELDS,
@@ -148,7 +149,7 @@ def config_control(settings: dict[str, Any], key: str, label: str, secret: bool)
             secret_state = "<div class='secret-current pending'>留空，从已打开的 Rezen One 读取</div>"
         else:
             text = "已配置" if current_text else "未配置"
-            if current_text and key != "bdx.password":
+            if current_text and key not in {"bdx.password", "quhuhu.password"}:
                 text += f" · {esc(mask(current))}"
             secret_state = f"<div class='secret-current'>{text}</div>"
         return (
@@ -157,7 +158,7 @@ def config_control(settings: dict[str, Any], key: str, label: str, secret: bool)
         )
 
     input_type = "number" if key in NUMBER_FIELDS else "text"
-    autocomplete = " autocomplete='username'" if key in {"pms.username", "bdx.username"} else ""
+    autocomplete = " autocomplete='username'" if key in {"pms.username", "bdx.username", "quhuhu.username"} else ""
     return (
         f"<div class='field{pair_class}'><label>{esc(label)}</label>"
         f"<input type='{input_type}' name='{esc(key)}' value='{esc(current)}'{autocomplete}></div>"
@@ -358,6 +359,15 @@ def config_section(settings: dict[str, Any], section: dict[str, Any]) -> str:
         regular.append(
             "<div class='field'><label for='bdx-hotel-name'>酒店名称</label>"
             f"<input id='bdx-hotel-name' type='text' value='{hotel_name}' readonly></div>"
+        )
+    elif section_key == "quhuhu":
+        actions = ("<div class='config-actions'><button type='submit' class='compact' "
+                   "formaction='/pms/quhuhu/login'>登录并保存</button></div>")
+        login_html = "<p class='muted'>使用去呼呼 PMS 官网账号密码登录（HTTPS + RSA 加密）；若触发图形验证码，请先在浏览器中登录一次。</p>"
+        hotel_name = esc(get_path(settings, "quhuhu.hotel_name") or "")
+        regular.append(
+            "<div class='field'><label for='quhuhu-hotel-name'>酒店名称</label>"
+            f"<input id='quhuhu-hotel-name' type='text' value='{hotel_name}' readonly></div>"
         )
     if section_key in {"xuanzhu", "zhuzher"}:
         for key, label in (("hotel_name", "酒店名称"), ("hotel_code", "门店编号")):
@@ -590,14 +600,19 @@ selectPmsProvider(document.querySelector('select[name="pms_provider"]')?.value |
 
 @app.post("/config")
 def save_config():
-    settings = runner.load_settings()
-    settings = apply_form_to_settings(settings)
+    previous = runner.load_settings()
+    settings = apply_form_to_settings(runner.load_settings())
     if runner.active_pms_provider(settings) == "zhuzher":
         settings["zhuzher"]["confirmed_target"] = pms_providers.zhuzher_target(settings)
     error = apply_foxhis_accounts(settings, request.form)
     if error:
         return redirect(url_for("config_page", error=error))
     runner.save_json(runner.CONFIG_PATH, settings)
+    import ota_login_alerts
+    for scope, (platform, keys) in ota_login_alerts.SCOPES.items():
+        old_sec, new_sec = previous.get(platform) or {}, settings.get(platform) or {}
+        if any(new_sec.get(k) and new_sec.get(k) != old_sec.get(k) for k in keys):
+            ota_login_alerts.record_verified_login(settings, scope)
     return redirect(url_for("config_page"))
 
 
@@ -629,6 +644,36 @@ def login_bdx():
     if not hotel_name:
         return redirect(url_for("config_page", error="北斗星已接受登录并保存账号，但未识别到酒店名称，保留原酒店名称。"))
     return redirect(url_for("config_page", notice="北斗星已接受登录，账号配置已保存。"))
+
+
+@app.post("/pms/quhuhu/login")
+def login_quhuhu():
+    saved = runner.load_settings().get("quhuhu", {})
+    username = request.form.get("quhuhu.username", "").strip()
+    password = request.form.get("quhuhu.password", "")
+    if not password and username == saved.get("username"):
+        password = saved.get("password", "")
+    if not (username and password):
+        return redirect(url_for("config_page", error="请填写去呼呼的账号和密码。"))
+    try:
+        with Session() as session:
+            info = quhuhu_login.authenticate(session, username, password)
+    except ValueError as error:
+        return redirect(url_for("config_page", error=str(error)))
+    hotel_name = str(info.get("hotel_name") or "").strip()
+    try:
+        with runner.config_transaction.transaction(runner.CONFIG_PATH):
+            settings = runner.load_settings()
+            pms_providers.apply_provider_selection(settings, "quhuhu")
+            settings["quhuhu"].update(username=username, password=password)
+            if hotel_name:
+                settings["quhuhu"]["hotel_name"] = hotel_name
+            runner.save_json(runner.CONFIG_PATH, settings)
+    except OSError:
+        return redirect(url_for("config_page", error="去呼呼已接受登录，但本地配置保存失败。"))
+    if not hotel_name:
+        return redirect(url_for("config_page", notice="去呼呼已接受登录并保存账号；酒店名称将在接入报表接口后自动识别。"))
+    return redirect(url_for("config_page", notice="去呼呼已接受登录，账号配置已保存。"))
 
 
 @app.post("/config/reset")
@@ -771,6 +816,7 @@ def detect_hotel(platform: str):
         else:
             notice = "\u7f8e\u56e2\u9152\u5e97\u53c2\u6570\u5df2\u66f4\u65b0\uff1b\u672a\u8bc6\u522b\u5230\u9152\u5e97\u540d\uff0c\u5df2\u4fdd\u7559\u539f\u503c"
         runner.save_json(runner.CONFIG_PATH, settings)
+        _clear_stale_identity_warning("meituan", notice)
         return redirect(url_for("config_page", notice=notice))
 
     if not result.get("ok") or not hotel_name:
@@ -779,7 +825,23 @@ def detect_hotel(platform: str):
 
     set_path(settings, target_key, hotel_name)
     runner.save_json(runner.CONFIG_PATH, settings)
-    return redirect(url_for("config_page", notice=f"{label}\u8bc6\u522b\u6210\u529f\uff1a{hotel_name}"))
+    notice = f"{label}\u8bc6\u522b\u6210\u529f\uff1a{hotel_name}"
+    _clear_stale_identity_warning(platform, notice)
+    return redirect(url_for("config_page", notice=notice))
+
+
+def _clear_stale_identity_warning(platform: str, message: str) -> None:
+    """手动识别酒店参数成功后，清理登录助手状态里残留的旧警告文案。"""
+    try:
+        current = platform_login.read_status(platform)
+        if (current.get("status") == "success"
+                and "警告" in str(current.get("message") or "")
+                and not platform_login.login_process_alive(current.get("pid"))):
+            platform_login.write_status(
+                platform, "success", message, completed_at=platform_login.now_text(), pid=0,
+            )
+    except Exception:
+        pass
 
 
 @app.post("/rezen-connection")

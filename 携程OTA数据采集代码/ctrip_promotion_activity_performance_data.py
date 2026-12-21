@@ -8,6 +8,7 @@ from typing import Any
 
 from playwright.sync_api import sync_playwright
 
+from ctrip_common import check_login_url
 from ctrip_config import COOKIE, DEFAULT_HOTEL_NAME, PLATFORM_SCOPE, USER_AGENT
 
 import sys
@@ -57,6 +58,7 @@ def fetch_payload(start_date: date, end_date: date, cookie: str = COOKIE) -> dic
             context.add_cookies(ctrip_cookies(cookie))
             page = context.new_page()
             page.goto(PROMOTION_PAGE_URL, wait_until="domcontentloaded", timeout=60_000)
+            check_login_url(page.url)
             if any(marker in page.url.lower() for marker in ("/login", "passport", "security", "verify")):
                 raise RuntimeError("Ctrip login session is invalid or requires verification")
             # Read the page's real responses, including its current hotel and request metadata.
