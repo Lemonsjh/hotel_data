@@ -102,6 +102,15 @@ class PromotionStatusFlowTests(unittest.TestCase):
 
 
 class StatusSessionTests(unittest.TestCase):
+    def test_registers_response_handler_before_navigation(self):
+        with patch.object(session, "sync_playwright"), patch.object(session, "launch_status_context") as launch:
+            page = launch.return_value.new_page.return_value
+            page.url = "https://example.test"
+            handler = lambda response: None
+            page.goto.side_effect = lambda *a, **kw: page.on.assert_called_once_with("response", handler)
+            with session.status_page(page.url, on_response=handler):
+                page.goto.assert_called_once()
+
     def test_context_and_browser_close_on_success_and_navigation_failure(self):
         for fail in (False, True):
             with self.subTest(fail=fail), patch.object(session, "sync_playwright") as factory, \

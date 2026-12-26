@@ -35,12 +35,14 @@ def launch_status_context(playwright):
 
 
 @contextmanager
-def status_page(url):
+def status_page(url, *, on_response=None):
     with sync_playwright() as playwright:
         context = launch_status_context(playwright)
         browser = context.browser
         try:
             page = context.new_page()
+            if on_response is not None:
+                page.on("response", on_response)
             page.goto(url, wait_until="domcontentloaded", timeout=60_000)
             check_main_login_url(page.url)
             yield page

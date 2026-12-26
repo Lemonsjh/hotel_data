@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import time
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 from meituan_config import (
     MEITUAN_HIGHLIGHTS_COOKIE, MEITUAN_PUBLIC_WELFARE_COOKIE, PARTNER_ID, POI_ID,
@@ -22,6 +22,11 @@ BUSINESS_TRAVEL_URL = (
     "iUrl=%2Febooking%2Fpromotion-new%2Findex.html%23%2Fbusiness-hotel%2Fhome"
 )
 WORKBENCH_URL = "https://eb.meituan.com/ebooking/new-workbench/index.html"
+# 美团“公益流量”菜单的酒店入口。由工作台加载当前门店的公益内页。
+PUBLIC_WELFARE_URL = "https://me.meituan.com/ebooking/merchant/fullPathIframe?" + urlencode({
+    "iUrl": "https://gongyi.meituan.com/gongyi/api/merchant/agreement_plat/"
+            "PageTransferFacade_suggestSignTransfer?biz=gongyi&source=ABRRZv&gyType=hotel"
+})
 AUTO_ORDER_URL = (
     "https://me.meituan.com/ebooking/merchant/ebIframe?"
     "iUrl=%2Febooking%2Forder%2Findex.html%23%2Fauto"
@@ -82,7 +87,7 @@ def click_workbench_menu(page: Any, parent_name: str, item_name: str,
     item.click(force=True, timeout=PAGE_ACTION_TIMEOUT_MS)
 
 
-def raise_unrecognized_status(page: Any, name: str) -> None:
+def raise_unrecognized_status(page: Any, name: str, detail: str = "") -> None:
     urls = [page.url, *(frame.url for frame in page.frames)]
     if any(urlparse(url).hostname == "epassport.meituan.com"
            or (urlparse(url).hostname == "me.meituan.com" and urlparse(url).path.startswith("/login/"))
@@ -92,7 +97,8 @@ def raise_unrecognized_status(page: Any, name: str) -> None:
         raise RuntimeError(f"{name}页面不可用：{issue}，保留原值")
     # 只记录域名及内页数，不记录可能携带酒店参数、签名或凭证的 URL。
     hosts = sorted({urlparse(url).hostname for url in urls if urlparse(url).hostname})
-    raise RuntimeError(f"{name}未返回明确的开通状态，保留原值；"
+    reason = f"{detail}；" if detail else ""
+    raise RuntimeError(f"{name}未返回明确的开通状态，保留原值；{reason}"
                        f"页面域名={','.join(hosts[:8]) or '无'}，内页数={len(page.frames)}")
 
 
@@ -270,39 +276,45 @@ def public_welfare_merchant_status(payload: Any) -> str | None:
 
 def fetch_public_welfare_status() -> str:
     require_backend_session(MEITUAN_PUBLIC_WELFARE_COOKIE, PUBLIC_WELFARE_NAME)
-    with status_page(WORKBENCH_URL) as page:
-        merchant_info = []
+    merchant_info = None
 
-        def capture_merchant(response):
-            url = urlparse(response.url)
-            if (response.status == 200 and url.scheme == "https" and url.hostname == "gongyi.meituan.com"
-                    and url.path.endswith("/SuggestSignFacade_queryMerchantInfo")):
-                try:
-                    merchant_info.append(response.json())
-                except ValueError:
-                    pass
+    def capture_merchant(response):
+        nonlocal merchant_info
+        url = urlparse(response.url)
+        if (response.status == 200 and url.scheme == "https" and url.hostname == "gongyi.meituan.com"
+                and url.path.endswith("/SuggestSignFacade_queryMerchantInfo")):
+            try:
+                merchant_info = response.json()
+            except ValueError:
+                merchant_info = None
 
-        page.on("response", capture_merchant)
-        wait_for_workbench_wrapper(page)
-        click_workbench_menu(page, "促销推广", PUBLIC_WELFARE_NAME, PUBLIC_WELFARE_TIMEOUT_MS)
+    with status_page(PUBLIC_WELFARE_URL, on_response=capture_merchant) as page:
+        loaded = False
         deadline = time.monotonic() + PUBLIC_WELFARE_TIMEOUT_MS / 1000
         while time.monotonic() < deadline:
             for frame in page.frames:
                 if urlparse(frame.url).hostname != "gongyi.meituan.com":
                     continue
+                loaded = True
                 try:
                     states = frame.locator("span.benefits-color-desc").all_text_contents()
                     body = frame.locator("body").inner_text(timeout=1_000)
                     if status := public_welfare_page_status(states, body):
                         return status
-                    if merchant_info and public_welfare_merchant_status(merchant_info[-1]) == "CLOSED":
+                    if public_welfare_merchant_status(merchant_info) == "CLOSED":
                         button = frame.locator(".pc-cpn-sign-button")
                         if button.count() and button.first.is_visible():
                             return "CLOSED"
                 except Exception:
                     continue
             page.wait_for_timeout(500)
-        raise_unrecognized_status(page, PUBLIC_WELFARE_NAME)
+        if not loaded:
+            detail = "公益内页未加载" if urlparse(page.url).path.endswith("/fullPathIframe") else "工作台未进入公益页面"
+        elif merchant_info is None:
+            detail = "公益内页已加载，未收到商户接口的有效响应"
+        else:
+            detail = "已收到商户响应，页面未确认权益状态"
+        raise_unrecognized_status(page, PUBLIC_WELFARE_NAME, detail)
 
 
 def invoice_status(payload: Any) -> str:

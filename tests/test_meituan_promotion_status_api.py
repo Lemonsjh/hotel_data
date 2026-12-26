@@ -5,6 +5,7 @@ from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "美团OTA数据采集代码"))
 import meituan_promotion_status_checks as checks
@@ -37,13 +38,20 @@ class PromotionStatusAPITests(unittest.TestCase):
         self.page.on.side_effect = lambda event, callback: self.callbacks.update({event: callback})
         for name, value in {"POI_ID": "123", "PARTNER_ID": "456", "PAGE_CHECK_SECONDS": 1}.items():
             self.stack.enter_context(patch.object(checks, name, value))
-        self.stack.enter_context(patch.object(checks, "status_page", return_value=nullcontext(self.page)))
+        self.open_page = self.stack.enter_context(patch.object(checks, "status_page", return_value=nullcontext(self.page)))
         self.stack.enter_context(patch.object(checks, "require_backend_session"))
         self.stack.enter_context(patch.object(checks, "wait_for_workbench_wrapper"))
         self.click = self.stack.enter_context(patch.object(checks, "click_workbench_menu"))
 
     def capture(self, url, payload, http=200):
         response = SimpleNamespace(url=url, status=http, json=lambda: payload)
+
+        def open_page(_url, *, on_response=None):
+            if on_response:
+                on_response(response)
+            return nullcontext(self.page)
+
+        self.open_page.side_effect = open_page
         self.click.side_effect = lambda *args: self.callbacks["response"](response)
 
     @staticmethod
@@ -132,7 +140,7 @@ class PromotionStatusAPITests(unittest.TestCase):
             checks.fetch_scheduled_invoice_status()
         eb.evaluate.assert_not_called()
 
-    def test_welfare_waits_for_slow_redirect_without_clicking_again(self):
+    def test_welfare_waits_for_slow_redirect_without_menu_clicks(self):
         self.page.frames = [frame("me.meituan.com")]
 
         def redirect(_ms):
@@ -141,15 +149,44 @@ class PromotionStatusAPITests(unittest.TestCase):
 
         self.page.wait_for_timeout.side_effect = redirect
         self.assertEqual(checks.fetch_public_welfare_status(), "OPEN")
-        self.click.assert_called_once()
+        self.open_page.assert_called_once()
+        self.click.assert_not_called()
         self.assertEqual(self.page.wait_for_timeout.call_count, 44)
 
     def test_welfare_unloaded_frame_times_out_without_saving_closed(self):
         self.page.frames = [frame("me.meituan.com")]
-        with self.assertRaisesRegex(RuntimeError, "公益流量未返回明确的开通状态"):
+        with self.assertRaisesRegex(RuntimeError, "公益流量未返回明确的开通状态.*工作台未进入公益页面"):
             checks.fetch_public_welfare_status()
         self.assertEqual(self.page.wait_for_timeout.call_count, 80)
-        self.click.assert_called_once()
+        self.open_page.assert_called_once()
+        self.click.assert_not_called()
+
+    def test_welfare_diagnostics_distinguish_navigation_loading_and_unknown_status(self):
+        self.page.url = "https://me.meituan.com/ebooking/merchant/fullPathIframe?private=hidden"
+        self.page.frames = [frame("me.meituan.com")]
+        with self.assertRaisesRegex(RuntimeError, "公益内页未加载") as caught:
+            checks.fetch_public_welfare_status()
+        self.assertNotIn("hidden", str(caught.exception))
+        self.page.frames.append(frame("gongyi.meituan.com"))
+        with self.assertRaisesRegex(RuntimeError, "未收到商户接口的有效响应"):
+            checks.fetch_public_welfare_status()
+        self.capture("https://gongyi.meituan.com/api/SuggestSignFacade_queryMerchantInfo", {"status": 0})
+        with self.assertRaisesRegex(RuntimeError, "页面未确认权益状态"):
+            checks.fetch_public_welfare_status()
+
+    def test_welfare_opens_hotel_entry_with_response_listener(self):
+        self.page.frames = [frame("gongyi.meituan.com", body="权益生效中")]
+        self.assertEqual(checks.fetch_public_welfare_status(), "OPEN")
+        outer = urlparse(self.open_page.call_args.args[0])
+        self.assertEqual(outer.netloc, "me.meituan.com")
+        self.assertEqual(outer.path, "/ebooking/merchant/fullPathIframe")
+        target = urlparse(parse_qs(outer.query)["iUrl"][0])
+        self.assertEqual(target.netloc, "gongyi.meituan.com")
+        self.assertTrue(target.path.endswith("/PageTransferFacade_suggestSignTransfer"))
+        self.assertEqual(parse_qs(target.query)["gyType"], ["hotel"])
+        self.assertTrue(callable(self.open_page.call_args.kwargs["on_response"]))
+        self.click.assert_not_called()
+        self.page.wait_for_timeout.assert_not_called()
 
     def test_welfare_does_not_classify_arbitrary_content_as_closed(self):
         for text in ("公益流量服务说明", "请登录后查看公益流量", "正在加载", "其他酒店已加入计划"):
