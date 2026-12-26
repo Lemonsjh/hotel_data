@@ -115,15 +115,7 @@ def set_path(data: dict[str, Any], dotted: str, value: Any) -> None:
     cur[parts[-1]] = value
 
 
-def page(title: str, body: str, active: str = "status") -> str:
-    nav_items = [
-        ("status", "/", "状态"),
-        ("prices", "/price-tasks", "调价任务"),
-        ("promotions", "/promotion-controls", "推广管理"),
-        ("room_mappings", "/room-mappings", "房型映射"),
-        ("config", "/config", "配置"),
-        ("logs", "/logs", "日志"),
-    ]
+def page(title: str, body: str, active: str = "status", *, sidebar: str = "") -> str:
     if active != "status":
         try:
             import ota_login_alerts
@@ -132,7 +124,7 @@ def page(title: str, body: str, active: str = "status") -> str:
                 body = render_template("ota_login_alerts.html", alerts=alerts) + body
         except Exception:
             pass
-    return render_template("base.html", title=title, body=body, active=active, nav_items=nav_items)
+    return render_template("base.html", title=title, body=body, active=active, sidebar=sidebar)
 
 
 def process_alive(pid: Any) -> bool:
@@ -218,36 +210,3 @@ def run_background(args: list[str]) -> bool:
         runner.save_json(runner.STATUS_PATH, status)
         return False
     return True
-
-
-def ota_scope_panel(settings: dict[str, Any], return_to: str) -> str:
-    meituan = bool((settings.get("meituan") or {}).get("enabled", True))
-    ctrip = bool((settings.get("ctrip") or {}).get("enabled", True))
-    current = "all" if meituan and ctrip else ("meituan" if meituan else ("ctrip" if ctrip else "none"))
-    labels = {"all": "全部平台", "meituan": "仅美团", "ctrip": "仅携程", "none": "均已暂停"}
-    options = [
-        ("all", "全部平台", "美团 + 携程"),
-        ("meituan", "仅美团", "暂停携程定时采集"),
-        ("ctrip", "仅携程", "暂停美团定时采集"),
-    ]
-    buttons = []
-    for value, title, hint in options:
-        active = " active" if current == value else ""
-        pressed = "true" if active else "false"
-        buttons.append(
-            "<form method='post' action='/config/ota-scope'>"
-            f"<input type='hidden' name='scope' value='{value}'>"
-            f"<input type='hidden' name='return_to' value='{esc(return_to)}'>"
-            f"<button class='ota-scope-button{active}' aria-pressed='{pressed}'>"
-            f"<strong>{title}</strong><small>{hint}</small></button></form>"
-        )
-    state_class = "warn" if current == "none" else "good"
-    return f"""
-    <section class="panel ota-scope-panel">
-      <div class="ota-scope-header">
-        <div><h2>OTA 采集范围</h2><div class="muted">选择“运行全部”和下一轮定时任务需要采集的平台。</div></div>
-        <span class="pill {state_class}">当前：{labels[current]}</span>
-      </div>
-      <div class="ota-scope-options">{''.join(buttons)}</div>
-      <div class="muted" style="margin-top:10px">修改后立即生效，不中断正在运行的任务；各任务仍可单独手动运行。</div>
-    </section>"""

@@ -14,9 +14,12 @@
       return;
     }
     if (current.nodeType !== Node.ELEMENT_NODE) return;
+    // 筛选工具栏只属于当前浏览器，不使用服务端初始值覆盖。
+    if (current.hasAttribute('data-local') && fresh.hasAttribute('data-local')) return;
     const keepOpen = current.tagName === 'DETAILS';
     for (const attribute of [...current.attributes]) {
       if (keepOpen && attribute.name === 'open') continue;
+      if (attribute.name === 'hidden' && current.hasAttribute('data-row')) continue;
       if (!fresh.hasAttribute(attribute.name)) current.removeAttribute(attribute.name);
     }
     for (const attribute of fresh.attributes) {
@@ -50,6 +53,7 @@
       if (!fresh) throw new Error('status missing');
       const x = window.scrollX, y = window.scrollY;
       sync(root, fresh);
+      document.dispatchEvent(new Event('status-refreshed'));
       if (window.scrollX !== x || window.scrollY !== y) window.scrollTo(x, y);
       delay = Number(root.dataset.refreshMs) || 0;
     } catch (_) {

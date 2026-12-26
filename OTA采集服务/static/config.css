@@ -1,0 +1,96 @@
+.anchor-links { display: flex; align-items: center; gap: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: white; }
+.anchor-links a { color: #465875; border-radius: 7px; font-size: 13px; padding: 6px 13px; }
+.anchor-links a:hover { background: var(--tint); color: var(--brand); }
+.config-groups, .config-group { display: grid; grid-template-columns: minmax(0,1fr); gap: 22px; }
+.config-group { gap: 12px; }
+.config-group-heading { display: flex; align-items: center; gap: 14px; color: var(--muted); font-weight: 600; }
+.config-group-heading::after { content: ""; height: 1px; flex: 1; background: #dce3ee; }
+.config-layout, .config-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 18px; }
+.config-grid { gap: 14px 16px; }
+.config-system { align-self: start; }
+.config-grid > .field:only-child { grid-column: 1/-1; }
+.config-form :is(input, button, select, textarea, summary) { scroll-margin-block: 20px 138px; }
+.pms-config-stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.pms-config-stack > .config-card { flex: 1; }
+.pms-provider-select, .config-actions, .advanced-login-actions, .save-actions {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+}
+.pms-provider-select { color: var(--muted); font-size: 12px; }
+.pms-provider-select select { width: 165px; font-size: 13px; min-height: 35px; padding-block: 6px; }
+.pms-provider-select small { display: none; }
+.config-card { margin: 0; overflow-wrap: anywhere; }
+.config-card:target { border-color: #80a6ff; box-shadow: 0 0 0 3px #275ee90c; }
+.config-heading, .login-assistant, .save-bar, .foxhis-account-bar, .foxhis-account-toolbar {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+}
+.config-heading, .foxhis-account-toolbar { flex-wrap: wrap; }
+.config-heading { margin-bottom: 15px; }
+.config-heading h2 { margin: 0; font-size: 18px; }
+.config-heading > div { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.config-kicker {
+  order: 1; color: var(--brand-strong); font-size: 11px; font-weight: 650; letter-spacing: .04em;
+  padding: 3px 8px; border-radius: 5px; background: var(--tint);
+}
+.config-meituan .config-kicker { color: #885200; background: #fff2c6; }
+.config-ctrip .config-kicker { color: #185ac7; background: #e7f2ff; }
+.pms-config-stack .config-kicker { color: #6448b1; background: #f1edfe; }
+.config-hint, .config-card > p, .task-switches p { color: var(--muted); font-size: 13px; margin-bottom: 16px; }
+.task-switches p { order: 2; margin: 0; }
+.config-actions { margin-bottom: 16px; }
+.login-assistant { margin-bottom: 16px; padding: 12px 14px; border-radius: 9px; background: #f5f8fe; }
+#ota .login-assistant { min-height: 84px; }
+.login-assistant strong, .login-assistant small { display: block; }
+.login-assistant strong { font-size: 13px; }
+.login-assistant small { color: var(--muted); font-size: 12px; margin-top: 3px; }
+.login-state { max-width: 55%; flex: none; line-height: 1.45; white-space: normal; }
+.foxhis-account-toolbar { padding: 10px 12px; border-radius: 9px; background: var(--tint); }
+.foxhis-account-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
+.foxhis-account-heading span { color: var(--brand-strong); }
+.foxhis-account-heading small { color: var(--muted); }
+.foxhis-account { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.foxhis-account-bar { margin-bottom: 8px; }
+.foxhis-account-advanced.inner-details { border: 0; margin-top: 0; }
+.secret-field, .client-path-field { grid-column: 1 / -1; }
+.mysql-pair-field { grid-column: auto; display: flex; flex-direction: column; }
+.mysql-pair-field > input { margin-top: auto; }
+.secret-current { color: var(--good); font-size: 12px; margin: -2px 0 6px; }
+.secret-current.pending { color: var(--muted); }
+.inner-details { border-top: 1px solid var(--line); margin-top: 18px; }
+.inner-details summary { padding-top: 13px; font-size: 13px; color: var(--brand); }
+.inner-details summary span { color: var(--muted); margin-left: 6px; font-weight: 400; }
+.inner-details p { color: var(--muted); margin-block: 12px; font-size: 13px; }
+.advanced-grid { padding-top: 14px; }
+.advanced-login-actions { grid-column: 1/-1; }
+.task-switches { margin-top: 22px; }
+.switch-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px,100%), 1fr)); gap: 10px; }
+.switch-item { display: flex; align-items: center; gap: 9px; padding: 11px; border: 1px solid var(--line); border-radius: 9px; cursor: pointer; }
+.switch-item:hover { border-color: #a7bffc; background: #f7faff; }
+.switch-item input { margin: 0; }
+.switch-item strong, .switch-item small { display: block; font-size: 13px; }
+.switch-item small { color: var(--muted); font-size: 11px; margin-top: 2px; }
+.save-bar {
+  position: sticky; bottom: 14px; z-index: 5; margin-top: 18px; padding: 14px 20px; flex-wrap: wrap;
+  border: 1px solid #d7e1f3; border-radius: 12px; background: #fffffffa;
+  box-shadow: 0 8px 26px #1d3d761c; backdrop-filter: blur(12px);
+}
+.save-bar strong, .save-bar span { display: block; font-size: 13px; }
+.save-bar span { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.save-actions { margin-left: auto; }
+button.reset-config:hover { color: var(--danger); background: var(--danger-bg); border-color: #f4c6cb; }
+.client-path-control { display: flex; gap: 8px; }
+.client-path-result { display: block; margin-top: 5px; color: var(--muted); font-size: 12px; }
+.client-path-result:empty { display: none; }
+@media (max-width: 1100px) {
+  .config-layout { grid-template-columns: minmax(0,1fr); }
+}
+@media (max-width: 580px) {
+  .anchor-links { width: 100%; justify-content: space-around; }
+  .anchor-links a { padding-inline: 6px; }
+  .config-grid { grid-template-columns: minmax(0,1fr); }
+  .save-bar { padding: 12px; bottom: 6px; }
+  .save-actions { width: 100%; }
+  .save-actions button { flex: 1; font-size: 13px; padding: 9px 6px; }
+  .login-assistant { flex-wrap: wrap; }
+  .login-state { max-width: 100%; }
+  .config-actions button, .advanced-login-actions button { white-space: normal; }
+}

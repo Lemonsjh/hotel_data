@@ -1,18 +1,16 @@
-<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+{% extends "base.html" %}
+{% set active = 'bridge' %}
+{% set title = '连接日常浏览器 · 酒店采集服务' %}
+{% block head %}
   <meta name="bridge-csrf" content="{{ csrf }}">
-  <title>连接日常浏览器 · 酒店采集服务</title>
-  <link rel="stylesheet" href="/static/panel.css">
-  <link rel="stylesheet" href="/static/browser_cookie.css">
   <script src="/static/browser_cookie_pair.js" defer></script>
-</head>
-<body><main class="shell bridge-shell">
-  <a href="/config" class="bridge-back">← 返回配置中心</a>
-  <header class="bridge-hero"><span class="bridge-eyebrow">LOCAL CONNECTION / 仅限本机</span>
-    <h1>登录照常，<br>同步只需一次点击。</h1>
-    <p>用日常 Edge 完成美团登录，再通过扩展导入登录状态。不接管浏览器，不上传 Cookie。</p>
+{% endblock %}
+{% block content %}
+<div class="bridge-shell">
+  <a href="/config" class="bridge-back">{{ icon('back', 16) }} 返回配置中心</a>
+  <header class="bridge-hero"><span class="bridge-eyebrow">仅限本机</span>
+    <h1>连接日常浏览器</h1>
+    <p>在常用 Edge 浏览器登录美团，通过扩展将登录状态同步到本机采集服务。</p>
   </header>
   <section class="panel bridge-pair"><div>
     <span class="bridge-eyebrow">01 / 首次连接</span><h2>配对你的浏览器</h2>
@@ -31,4 +29,5 @@
   <section class="panel bridge-security"><div><h2>你始终掌握授权</h2>
     <p>配对授权保存在本机，30 天到期。撤销后扩展不能继续导入；已保存的登录配置保持不变。重置本地配置也会撤销授权。</p></div>
     <button id="revoke" class="secondary" type="button">撤销扩展授权</button></section>
-</main></body></html>
+</div>
+{% endblock %}

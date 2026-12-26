@@ -136,12 +136,12 @@ def config_control(settings: dict[str, Any], key: str, label: str, secret: bool)
     if secret:
         if key in SHORT_SECRET_FIELDS:
             control = (
-                f"<input type='password' name='{esc(key)}' value='' "
+                f"<input type='password' name='{esc(key)}' value='' id='field-{esc(key)}' "
                 "autocomplete='new-password' placeholder='留空则保留原值'>"
             )
         else:
             control = (
-                f"<textarea name='{esc(key)}' rows='2' "
+                f"<textarea name='{esc(key)}' rows='2' id='field-{esc(key)}' "
                 "placeholder='粘贴新值；留空则保留原值'></textarea>"
             )
         current_text = "" if current is None else str(current).strip()
@@ -151,17 +151,17 @@ def config_control(settings: dict[str, Any], key: str, label: str, secret: bool)
             text = "已配置" if current_text else "未配置"
             if current_text and key not in {"bdx.password", "quhuhu.password"}:
                 text += f" · {esc(mask(current))}"
-            secret_state = f"<div class='secret-current'>{text}</div>"
+            secret_state = f"<div class='secret-current{'' if current_text else ' pending'}'>{text}</div>"
         return (
-            f"<div class='field secret-field{pair_class}'><label>{esc(label)}</label>"
+            f"<div class='field secret-field{pair_class}'><label for='field-{esc(key)}'>{esc(label)}</label>"
             f"{secret_state}{control}</div>"
         )
 
     input_type = "number" if key in NUMBER_FIELDS else "text"
     autocomplete = " autocomplete='username'" if key in {"pms.username", "bdx.username", "quhuhu.username"} else ""
     return (
-        f"<div class='field{pair_class}'><label>{esc(label)}</label>"
-        f"<input type='{input_type}' name='{esc(key)}' value='{esc(current)}'{autocomplete}></div>"
+        f"<div class='field{pair_class}'><label for='field-{esc(key)}'>{esc(label)}</label>"
+        f"<input type='{input_type}' name='{esc(key)}' value='{esc(current)}' id='field-{esc(key)}'{autocomplete}></div>"
     )
 
 
@@ -485,7 +485,7 @@ def config_page() -> str:
     partners_js = json.dumps(pms_providers.DUAL_PARTNERS, ensure_ascii=False)
     default_provider = pms_providers.DEFAULT_PROVIDER
     base_group = (
-        "<section class='config-group'><div class='config-group-heading'>基础配置</div>"
+        "<section class='config-group' id='basic'><div class='config-group-heading'>基础配置</div>"
         "<div class='config-layout'>"
         f"{sections['system']}"
         "<div class='pms-config-stack'>"
@@ -493,7 +493,7 @@ def config_page() -> str:
         "</div></div></section>"
     )
     ota_group = "".join(
-        "<section class='config-group'>"
+        "<section class='config-group' id='ota'>"
         f"<div class='config-group-heading'>{title}</div>"
         f"<div class='config-layout'>{''.join(sections[key] for key in keys)}</div>"
         "</section>"
@@ -504,7 +504,7 @@ def config_page() -> str:
 <form method="post" action="/config" class="config-form">
   {message_html}
   <div class="config-groups">{grouped_sections}</div>
-  <section class="panel config-card task-switches">
+  <section class="panel config-card task-switches" id="jobs">
     <div class="config-heading">
       <div>
         <div class="config-kicker">JOBS</div>
