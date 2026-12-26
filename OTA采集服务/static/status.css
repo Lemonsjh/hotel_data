@@ -1,0 +1,195 @@
+.heading-title, .today, .run-label, .progress-block, .schedule-head, .schedule-info, .count, .task-name, .task-tools, .task-tabs, .filters {
+  display: flex; align-items: center; gap: 12px;
+}
+.today { color: var(--muted); margin-left: 6px; padding-left: 17px; gap: 7px; font-size: 13px; border-left: 1px solid #d8dfea; }
+.page-heading .actions { gap: 12px; }
+.page-heading button { min-height: 40px; }
+.page-heading .icon-play { fill: currentColor; }
+.ota-scope { position: relative; }
+.ota-scope summary {
+  display: flex; align-items: center; gap: 8px; background: white; padding: 0 13px;
+  height: 40px; border-radius: 8px; border: 1px solid #dce3ef; box-shadow: var(--shadow); color: #63728b;
+}
+.ota-scope summary::-webkit-details-marker { display: none; }
+.ota-scope summary span { font-size: 13px; font-weight: 400; }
+.ota-scope summary b { color: var(--ink); font-weight: 550; }
+.ota-scope[open] summary, .ota-scope summary:hover { border-color: #aec3fa; }
+.ota-scope[open] .icon-down { transform: rotate(180deg); }
+.scope-options {
+  position: absolute; top: calc(100% + 8px); z-index: 4; right: 0; padding: 16px;
+  width: min(302px, 92vw); background: white; border-radius: 12px; box-shadow: 0 6px 30px #15346422; border: 1px solid var(--line);
+}
+.scope-options p { margin: 6px 0 12px; }
+.scope-options button { justify-content: space-between; width: 100%; background: white; color: #35435e; font-weight: 500; }
+.scope-options button[aria-pressed=true], .scope-options button:hover { color: var(--brand); background: var(--tint); }
+.overview {
+  display: flex; align-items: center; padding: 24px clamp(20px, 2vw, 36px);
+  background: linear-gradient(105deg,#f8fbff,white 35%); gap: 2.4vw;
+}
+.progress-block { gap: clamp(14px, 1.6vw, 28px); flex: none; }
+.ring {
+  --size: 92px; width: var(--size); height: var(--size); display: grid; place-items: center;
+  border-radius: 50%;
+  background: conic-gradient(
+    var(--brand) 0 var(--success-end, var(--percent)),
+    var(--danger) var(--success-end, var(--percent)) var(--percent),
+    #e4ecfb var(--percent) 100%
+  );
+}
+.ring b {
+  width: calc(100% - 16px); aspect-ratio: 1; text-align: center; line-height: calc(var(--size) - 16px);
+  background: #fbfdff; color: #1c49b8; font-size: 23px; letter-spacing: -.03em; border-radius: 50%;
+}
+.ring.has-failed b { color: #b82d35; }
+.ring small { font-size: 13px; margin-left: 1px; }
+.run-label h2 { font-size: 15px; margin: 0; }
+.fraction { font-size: 27px; font-weight: 700; margin: 2px 0; line-height: 1.4; }
+.fraction span { font-size: 15px; font-weight: 500; color: var(--muted); }
+.progress-block .meta { min-width: 170px; }
+.counts { display: grid; grid-template-columns: repeat(4,1fr); flex: 1; border-left: 1px solid var(--line); }
+.count { justify-content: center; gap: 13px; background: none; padding: 8px 6px; font-weight: 400; text-align: left; border-radius: 10px; border: 1px solid transparent; }
+.count:hover { background: #f6f9ff; }
+.count[aria-pressed=true] { background: var(--tint); border-color: #bfd4ff; }
+.count-failed[aria-pressed=true] { background: var(--danger-bg); border-color: #f4c2c7; }
+.count-icon, .schedule-icon { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 12px; }
+.count-success .count-icon, .price .schedule-icon { color: #059971; background: #e4f8f1; }
+.count-failed .count-icon { color: #e14952; background: var(--danger-bg); }
+.count-running .count-icon, .collection .schedule-icon { color: #2d67eb; background: #eaf1ff; }
+.count-pending .count-icon { color: var(--muted); background: #eff2f8; }
+.count-value { color: #596b87; font-size: 13px; white-space: nowrap; min-width: 42px; }
+.count strong { display: block; color: var(--ink); font-size: 28px; line-height: 1.25; font-weight: 650; margin-top: 3px; }
+.scheduler-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 16px; margin-bottom: 22px; }
+.schedule { padding: 18px 19px 16px; margin: 0; }
+.schedule-head { gap: 10px; }
+.schedule-head h2 { margin: 0; font-size: 15px; }
+.schedule-icon { width: 34px; height: 34px; border-radius: 9px; }
+.reply .schedule-icon { color: #8153d3; background: #f1ecff; }
+.promotion .schedule-icon { color: #d67319; background: #fff2df; }
+.schedule-head form { margin-left: auto; display: flex; }
+.switch { width: 36px; height: 21px; border: 0; padding: 3px; border-radius: 30px; background: #c7cfdd; justify-content: start; }
+.switch:hover { background: #aebacc; }
+.switch::before { content: ''; width: 15px; height: 15px; border-radius: 50%; background: white; box-shadow: 0 1px 3px #121c4130; }
+.switch[aria-checked=true] { background: var(--brand); justify-content: end; }
+.switch[aria-checked=true]:hover { background: var(--brand-strong); }
+.schedule-info { justify-content: space-between; margin-top: 16px; color: var(--muted); font-size: 12px; flex-wrap: wrap; gap: 6px; }
+.schedule-info .pill { background: none; padding: 0; }
+.schedule-info time { margin-left: 3px; }
+.task-panel { padding: 0; }
+.task-tools {
+  gap: 22px; padding: 0 22px; min-height: 72px; background: white; border-radius: var(--radius) var(--radius) 0 0;
+  position: sticky; top: 0; z-index: 2; box-shadow: 0 1px 0 #edf0f6;
+}
+.task-tools h2 { margin: 0; }
+.task-tabs { gap: 20px; align-self: stretch; }
+.task-tabs button {
+  color: var(--muted); font-weight: 500; gap: 5px; background: transparent; position: relative; height: 100%;
+  padding: 0 2px; border: none; border-radius: 0;
+}
+.task-tabs button[aria-pressed=true] { color: var(--brand); font-weight: 650; }
+.task-tabs button:hover { color: var(--brand); }
+.task-tabs button[aria-pressed=true]::after { content: ''; height: 3px; background: currentColor; position: absolute; inset: auto 0 0; border-radius: 2px; }
+.task-tabs small { font-size: 12px; }
+.filters { margin-left: auto; gap: 10px; }
+.filters select { width: 133px; font-size: 13px; padding: 6px 10px; min-height: 36px; color: #44526a; }
+.task-head, .task-row {
+  display: grid; grid-template-columns: minmax(225px,2.05fr) 1fr 1.48fr .8fr .8fr 118px; gap: 10px;
+  align-items: center; padding: 12px 22px; font-size: 13px; color: #465875;
+}
+.task-head { color: #657691; font-weight: 550; background: #f6f8fc; border-block: 1px solid #edf0f6; }
+.task-head span:last-child { text-align: center; }
+.task-row:not(:last-of-type) { border-bottom: 1px solid #ebeff5; }
+.task-row:hover { background: #f9fbff; }
+.task-row:last-of-type { border-radius: 0 0 var(--radius) var(--radius); }
+.task-row > .pill { justify-self: start; }
+.task-row[data-state=running] > .pill { color: var(--brand); background: var(--tint); }
+.source {
+  display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 10px;
+  font-size: 16px; line-height: 1; font-weight: 750; color: white; background: #10877c;
+}
+.source.meituan { background: #ffdb45; color: #423604; }
+.source.ctrip { background: #2574ed; }
+.task-name h3 { color: var(--ink); font-size: 14px; font-weight: 600; margin: 0 0 1px; }
+.task-name .task-key { color: #73819a; }
+.task-row .actions { justify-content: space-between; gap: 0; }
+.task-row .actions :is(button, a, span) {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px; background: none;
+  color: var(--brand); padding: 6px 4px; border: 0; border-radius: 6px; font-size: 13px; font-weight: 550; white-space: nowrap;
+}
+.task-row .actions button:enabled:hover, .task-row .actions a:hover { background: var(--tint); color: var(--brand-strong); }
+.task-row .actions :is(a, span) { color: #52637f; min-width: 50px; }
+.task-error, .subtasks { grid-column: 1/-1; margin-left: 46px; overflow-wrap: anywhere; }
+.task-error { display: flex; align-items: baseline; gap: 6px; color: var(--danger); font-size: 12px; }
+.task-error .icon { align-self: start; margin-top: 1px; }
+.task-error summary { color: var(--brand); }
+.task-error summary span { color: var(--danger); font-weight: 400; }
+.task-error details[open] summary span { display: none; }
+.subtasks { color: var(--muted); font-size: 12px; }
+.subtasks summary { color: var(--brand); }
+.subtasks div { padding: 4px 0; }
+@media (max-width: 1230px) {
+  .scheduler-grid { gap: 10px; }
+  .schedule { padding: 15px; }
+  .task-head, .task-row { grid-template-columns: minmax(185px,2fr) 1fr 1.45fr .72fr .75fr 108px; padding-inline: 16px; gap: 6px; }
+  .task-tools { gap: 16px; padding-inline: 16px; }
+  .task-tabs { gap: 12px; }
+  .filters input { width: 176px; }
+  .count { gap: 8px; }
+  .count-icon { width: 34px; height: 34px; }
+  .count strong { font-size: 24px; }
+}
+@media (max-width: 1120px) {
+  .scheduler-grid { grid-template-columns: repeat(2,1fr); }
+  .schedule-info { margin-top: 9px; }
+  .task-tools { flex-wrap: wrap; }
+  .task-tabs { min-height: 46px; }
+  .task-row time { max-width: 96px; }
+  .count-icon { width: 28px; height: 28px; }
+  .count-icon svg { width: 17px; }
+  .ring { --size: 78px; }
+  .ring b { font-size: 20px; }
+}
+@media (max-width: 740px) {
+  .overview { display: block; padding: 16px; }
+  .progress-block { gap: 18px; }
+  .counts { border: 0; border-top: 1px solid var(--line); margin-top: 16px; padding-top: 13px; }
+  .count { display: block; text-align: center; padding: 0; }
+  .count-icon, .today, .task-head { display: none; }
+  .count-success strong { color: var(--good); }
+  .count-failed strong { color: var(--danger); }
+  .count-running strong { color: var(--brand); }
+  .count strong { font-size: 21px; }
+  .schedule { padding: 12px; margin: 0; }
+  .schedule-head { gap: 6px; }
+  .schedule-head h2 { font-size: 14px; }
+  .schedule-icon { width: 26px; height: 26px; border-radius: 7px; }
+  .schedule-icon svg { width: 16px; }
+  .schedule-info { flex-direction: column; align-items: start; gap: 3px; }
+  .scheduler-grid { margin-bottom: 14px; }
+  .task-panel { padding: 0; }
+  .task-tools { gap: 0; padding: 16px 14px 0; border-bottom: 1px solid var(--line); position: static; }
+  .filters { width: 100%; margin: 12px 0 3px; }
+  .filters label { flex: 1; }
+  .filters input { width: 100%; }
+  .filters select { width: 112px; }
+  .task-tabs { width: 100%; order: 3; justify-content: space-between; }
+  .task-row { grid-template-columns: 1fr auto; gap: 9px; padding: 14px; font-size: 12px; }
+  .task-name { gap: 8px; }
+  .task-row > .pill { justify-self: end; }
+  .task-row time { max-width: none; }
+  .duration { text-align: right; }
+  .duration::before { content: '耗时 '; }
+  .config-state::before { content: '配置 '; }
+  .task-error, .subtasks { margin-left: 0; }
+  .task-row .actions :is(a, button) { font-size: 12px; }
+}
+@media (max-width: 560px) {
+  .page-heading .actions { width: 100%; justify-content: space-between; gap: 6px; }
+  .page-heading .actions button { padding-inline: 10px; }
+  .ota-scope summary { gap: 5px; padding-inline: 9px; font-size: 13px; }
+  .scope-options { left: 0; right: auto; }
+}
+@media (max-width: 374px) {
+  .schedule-icon, .ota-scope summary span { display: none; }
+  .switch { width: 31px; }
+  .task-tabs { gap: 4px; }
+}

@@ -1,0 +1,147 @@
+{% from 'ui.html' import icon, search %}
+{% set scopes = {'all': '全部平台', 'meituan': '仅美团', 'ctrip': '仅携程', 'none': '均已暂停'} %}
+{% set percentage = (100 * completed / total)|int if total else 0 %}
+{% set ok_count = success_count|default(completed) %}
+{% set err_count = failed_count|default(0) %}
+{% set success_pct = (100 * ok_count / total)|round(1) if total else 0 %}
+{% set done_pct = (100 * (ok_count + err_count) / total)|round(1) if total else 0 %}
+<div id="collection-status" data-refresh-ms="{{ delay }}">
+  <header class="page-heading">
+    <div class="heading-title">
+      <h1>运行概览</h1>
+      <span class="today">{{ icon('calendar', 16) }}{{ today }}</span>
+    </div>
+    <div class="actions">
+      <details class="ota-scope">
+        <summary>{{ icon('scope', 17) }}<span>OTA 采集范围</span><b>{{ scopes[scope] }}</b>{{ icon('down', 15) }}</summary>
+        <div class="scope-options">
+          <strong>OTA 采集范围</strong>
+          <p class="muted">适用于“运行全部”和下轮定时采集，切换后立即生效。单项运行和当前任务不受影响。</p>
+          {% for value in ['all', 'meituan', 'ctrip'] %}
+          <form method="post" action="/config/ota-scope">
+            <input type="hidden" name="scope" value="{{ value }}">
+            <input type="hidden" name="return_to" value="/">
+            <button aria-pressed="{{ 'true' if scope == value else 'false' }}">{{ scopes[value] }}
+              {% if scope == value %}{{ icon('check', 16) }}{% endif %}
+            </button>
+          </form>
+          {% endfor %}
+        </div>
+      </details>
+      {% if is_running %}
+        <form method="post" action="/run/stop"><button class="danger">{{ icon('stop', 16) }}中断当前采集</button></form>
+      {% else %}
+        <form method="post" action="/run/all"><button>{{ icon('play', 16) }}运行全部</button></form>
+      {% endif %}
+    </div>
+  </header>
+
+  <div class="notices">
+    {% include 'ota_login_alerts.html' %}
+    {% for warning in warnings %}<div class="warning">{{ warning }}</div>{% endfor %}
+  </div>
+  <section class="panel overview" aria-label="本轮采集">
+    <div class="progress-block">
+      <div class="ring{% if err_count %} has-failed{% endif %}" style="--percent: {{ done_pct }}%; --success-end: {{ success_pct }}%" aria-hidden="true"><b>{{ percentage }}<small>%</small></b></div>
+      <div>
+        <div class="run-label"><h2>执行进度</h2><span class="pill {{ color }}">{{ state }}</span></div>
+        <div class="fraction" role="progressbar" aria-label="采集进度" aria-valuenow="{{ percentage }}"
+             aria-valuetext="已完成 {{ completed }} 项，共 {{ total }} 项">{{ completed }} <span>/ {{ total }} 项</span></div>
+        <div class="meta">{{ '正在运行 ' ~ running if running else ('最近运行 ' ~ started if started else '暂无运行记录') }}</div>
+      </div>
+    </div>
+    <div class="counts">
+      {% for key, label, count in metrics %}
+      <button type="button" class="count count-{{ key }}" data-run-filter="{{ key }}" aria-pressed="false"
+              title="查看本轮{{ label }}任务" aria-controls="task-list">
+        <span class="count-icon">{{ icon(key, 21) }}</span>
+        <span class="count-value">{{ label }}<strong data-metric="{{ key }}">{{ count }}</strong></span>
+      </button>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="scheduler-grid" aria-label="定时任务">
+    {% for job in schedulers %}
+    <article class="panel schedule {{ job.key }}">
+      <div class="schedule-head">
+        <span class="schedule-icon">{{ icon(job.icon, 19) }}</span>
+        <h2>{{ job.title }}</h2>
+        <form method="post" action="/scheduler/{{ job.key }}/{{ 'stop' if job.alive else 'start' }}">
+          <button type="submit" class="switch" role="switch" aria-checked="{{ 'true' if job.checked else 'false' }}"
+                  {% if job.busy %}disabled aria-busy="true"{% endif %}
+                  aria-label="{{ job.action }}" title="{{ job.action }}"></button>
+        </form>
+      </div>
+      <div class="schedule-info">
+        <span class="pill {{ job.color }}" role="status">{{ job.label }}</span>
+        <span title="{{ job.next_run or '' }}">下次{{ '执行' if job.key == 'collection' else '检查' }}
+          <time>{{ job.next_run[11:] if job.next_run is string and job.next_run.startswith(today_iso ~ ' ') else job.next_run or '—' }}</time>
+        </span>
+      </div>
+    </article>
+    {% endfor %}
+  </section>
+
+  <section class="panel task-panel" id="task-list" data-list="tasks">
+    <div class="task-tools" data-local>
+      <h2>采集任务</h2>
+      <div class="task-tabs" role="group" aria-label="按平台查看">
+        {% for key, label in [('', '全部'), ('meituan', '美团'), ('ctrip', '携程'), ('pms', 'PMS')] %}
+          <button type="button" data-platform-filter="{{ key }}" aria-pressed="{{ 'false' if key else 'true' }}">{{ label }}<small>{{ tasks|selectattr('platform', 'equalto', key)|list|length if key else tasks|length }}</small></button>
+        {% endfor %}
+      </div>
+      <div class="filters">
+        {{ search('搜索任务名称或编号', 'tasks') }}
+        <select aria-label="按运行状态筛选" data-status-filter>
+          <option value="">全部状态</option>
+          <optgroup label="本轮任务">
+            {% for key, label, count in metrics %}<option value="run-{{ key }}">本轮{{ label }}</option>{% endfor %}
+          </optgroup>
+          <optgroup label="全部任务">
+            <option value="failed,partial_failed">失败及部分失败</option>
+            <option value="success">成功</option><option value="running,starting,stopping">运行中</option>
+            <option value="pending">待执行</option><option value="skipped">已跳过</option>
+            <option value="cancelled">已中断</option><option value="never_run">未运行</option>
+          </optgroup>
+        </select>
+      </div>
+    </div>
+    <div class="task-head"><span>任务名称</span><span>运行状态</span><span>上次开始时间</span><span>耗时</span><span>任务配置</span><span>操作</span></div>
+    {% for task in tasks %}
+    {% set item = task.item %}
+    <article class="task-row" data-task="{{ task.name }}" data-row="{{ task.title }} {{ task.name }}"
+             data-state="{{ task.state }}" data-platform="{{ task.platform }}"{% if task.name in run_names %} data-in-run{% endif %}>
+      <div class="task-name">
+        <span class="source {{ task.platform }}" aria-hidden="true">{{ {'meituan':'美', 'ctrip':'携', 'pms':'P'}.get(task.platform, '·') }}</span>
+        <div><h3>{{ task.title }}</h3><div class="task-key">{{ task.name }}</div></div>
+      </div>
+      <span class="pill {{ task.color }}">{{ task.label }}</span>
+      <time>{{ item.started_at or '—' }}</time>
+      <span class="duration">{{ item.duration_seconds ~ ' s' if item.duration_seconds is defined and item.duration_seconds is not none else '—' }}</span>
+      <span class="config-state" title="{{ task.unavailable }}">{{ '已启用' if task.enabled else '已禁用' }}</span>
+      <div class="actions">
+        <form method="post" action="/run/{{ task.name }}">
+          <button aria-label="运行{{ task.title }}" title="{{ task.unavailable or ('运行' ~ task.title) }}" {% if is_running or task.unavailable %}disabled{% endif %}>{{ icon('play', 14) }}运行</button>
+        </form>
+        {% if item.log_path %}<a href="{{ url_for('log_detail', path=item.log_path) }}" aria-label="{{ task.title }}日志">{{ icon('logs', 15) }}日志</a>{% else %}<span>—</span>{% endif %}
+      </div>
+      {% if item.subtasks and item.subtasks|length > 1 %}
+      <details class="subtasks">
+        <summary>子采集：{{ item.subtasks|selectattr('status', 'equalto', 'success')|list|length }} 成功 / {{ item.subtasks|selectattr('status', 'equalto', 'failed')|list|length }} 失败</summary>
+        {% for child in item.subtasks %}<div>{{ child.script }} · {{ status_label(child.status) }}</div>{% endfor %}
+      </details>
+      {% endif %}
+      {% if item.error_summary %}
+        {% set error = item.error_summary|string %}
+        <div class="task-error">{{ icon('failed', 16) }}
+          {% if error|length > 90 %}
+          <details><summary><span>{{ error[:65] }}…</span> 查看错误详情</summary>{{ error }}</details>
+          {% else %}{{ error }}{% endif %}
+        </div>
+      {% endif %}
+    </article>
+    {% endfor %}
+    <p class="empty" data-empty hidden>没有匹配的采集任务，请更换关键词或筛选条件。</p>
+  </section>
+</div>

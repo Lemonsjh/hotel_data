@@ -148,7 +148,6 @@ def _render_form(
           <h2 style="margin:0 0 6px">{'编辑' if editing else '新增'}统一房型</h2>
           <div class="muted">{hint}</div>
         </div>
-        <span class="pill idle">PMS ↔ 美团 ↔ 携程</span>
       </div>
       <form method="post" action="/room-mappings/save" class="form-grid" style="margin-top:16px">
         <input type="hidden" name="original_room_type_id"
@@ -187,14 +186,14 @@ def _pms_alias_html(item: dict[str, Any]) -> str:
 
 def _render_rows(groups: list[dict[str, Any]]) -> str:
     if not groups:
-        return "<tr><td colspan='8' class='muted'>暂无统一房型映射。</td></tr>"
+        return "<tr><td colspan='7' class='muted'>暂无统一房型映射。</td></tr>"
     rows = []
     for item in groups:
         active = int(item["is_active"]) == 1
         query = urlencode({"hotel_id": item["hotel_id"], "edit": item["room_type_id"]})
         rows.append(
             f"""
-            <tr>
+            <tr data-row>
               <td>{esc(item["room_type_id"])}<br><span class="muted">{esc(item["room_type_name"])}</span></td>
               <td>{_pms_alias_html(item)}</td>
               <td>{esc(item["meituan_room_type_name"]) or '<span class="muted">未选择</span>'}</td>
@@ -230,17 +229,18 @@ def _render_page(
     {messages}
     {direct}
     {_render_form(item, pms_names, meituan_names, ctrip_names, editing, sides)}
-    <section class="panel">
+    <section class="panel" id="mapping-list" data-list="mappings">
       <div class="panel-heading">
-        <div><h2 style="margin:0 0 6px">统一房型映射</h2>
-        <div class="muted">每一行代表一条 PMS 房型映射；同一统一房型可有多行。</div></div>
-        <span class="pill idle">{len(mapping_rows)} 条 PMS 映射</span>
+        <div><h2>统一房型映射 <small>{len(mapping_rows)} 条 PMS 映射</small></h2>
+        <div class="muted">同一个统一房型可以关联多个 PMS 房型。</div></div>
+        <input type="search" data-search="mappings" placeholder="搜索房型名称或 ID" aria-label="搜索房型名称或 ID">
       </div>
       <div class="table-wrap" style="margin-top:14px"><table>
         <tr><th>统一房型</th><th>PMS 房型</th><th>美团房型</th><th>携程房型</th>
         <th>状态</th><th>更新时间</th><th>操作</th></tr>
         {_render_rows(mapping_rows)}
       </table></div>
+      {'<p class="empty" data-empty hidden>没有匹配的房型。</p>' if mapping_rows else ''}
     </section>
     """
     return page_func("房型映射", body, "room_mappings")

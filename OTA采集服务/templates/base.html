@@ -1,3 +1,9 @@
+{% from 'ui.html' import icon, search %}
+{% set navigation = [
+  ('status', '/', '运行概览'), ('prices', '/price-tasks', '调价任务'),
+  ('promotions', '/promotion-controls', '推广管理'), ('room_mappings', '/room-mappings', '房型映射'),
+  ('config', '/config', '配置中心'), ('logs', '/logs', '运行日志')
+] %}
 <!doctype html>
 <html lang="zh-CN">
 <head>
@@ -5,24 +11,57 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ title }}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='panel.css') }}">
-  {% if active == 'promotions' %}
-  <link rel="stylesheet" href="{{ url_for('static', filename='promotion.css') }}">
+  {% if active in ['status', 'config', 'promotions', 'bridge'] %}
+  <link rel="stylesheet" href="/static/{{ {'promotions':'promotion', 'bridge':'browser_cookie'}.get(active, active) }}.css">
   {% endif %}
+  <script src="/static/panel.js" defer></script>
+  {% block head %}{% endblock %}
 </head>
-<body>
-  <main class="shell">
-    <section class="hero">
-      <div>
-        <h1>{{ title }}</h1>
-        <div class="subtitle">本机 PMS、OTA 数据采集、入库和运行监控</div>
-      </div>
-      <nav class="nav">
-        {% for key, href, label in nav_items %}
-          <a class="nav-link {% if key == active %}active{% endif %}" href="{{ href }}">{{ label }}</a>
-        {% endfor %}
-      </nav>
-    </section>
+<body class="page-{{ active }}">
+  <a class="skip-link" href="#main">跳至正文</a>
+  <aside class="sidebar">
+    <a class="brand" href="/" aria-label="酒店采集台首页">
+      <svg viewBox="0 0 40 40" width="38" height="38" aria-hidden="true">
+        <rect width="40" height="40" rx="11" fill="#3978ff"/>
+        <path d="M8 31V12l13-6v25h-5V16l-3 1.5V31z" fill="white"/>
+        <path d="M24 31V12l8 4v15h-4V19l-1.5-.7V31z" fill="#b9dcff"/>
+        <path d="M12 22h15v4H12z" fill="white"/>
+      </svg>
+      <span>酒店采集台<small>HOTEL COLLECTOR</small></span>
+    </a>
+    <nav class="nav" aria-label="主导航">
+      {% for key, href, label in navigation %}
+        {% if key in ['status','config'] %}<span class="nav-section">{{ '业务管理' if key == 'status' else '系统管理' }}</span>{% endif %}
+        <a class="nav-link" href="{{ href }}" title="{{ label }}"
+          {% if key == active or (key == 'config' and active == 'bridge') %}aria-current="page"{% endif %}>
+          {{ icon(key, 20) }}<span>{{ label }}</span>
+        </a>
+      {% endfor %}
+    </nav>
+    <div class="sidebar-space">{% include 'skyline.html' %}</div>
+    {{ sidebar|default('')|safe }}
+    <button type="button" class="collapse-nav" aria-expanded="true" title="收起侧栏">{{ icon('collapse') }}<span>收起侧栏</span></button>
+  </aside>
+  <main id="main" class="shell">
+    {% block content %}
+    {% if active != 'status' %}
+    <header class="page-heading">
+      <h1>{{ title }}</h1>
+      {% if active == 'config' %}
+        <nav class="anchor-links" aria-label="配置定位"><a href="#basic">基础配置</a><a href="#ota">OTA 平台</a><a href="#jobs">采集任务</a></nav>
+      {% elif active == 'logs' and request.path == '/log' %}
+        <a class="button secondary" href="/logs">{{ icon('back',16) }}返回日志</a>
+      {% elif active == 'logs' %}
+        {{ search('搜索日志文件', 'logs') }}
+      {% elif active == 'prices' %}
+        <a class="button secondary" href="/price-tasks?refresh=1">{{ icon('refresh',16) }}刷新数据库数据</a>
+      {% elif active == 'room_mappings' %}
+        <a class="button secondary" href="#mapping-list">{{ icon('room_mappings',16) }}查看映射列表</a>
+      {% endif %}
+    </header>
+    {% endif %}
     {{ body|safe }}
+    {% endblock %}
   </main>
 </body>
 </html>

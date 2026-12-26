@@ -1,5 +1,7 @@
 # 项目当前进度（PROJECT_STATUS）
 
+控制台统一了运行概览、调价任务、推广管理、房型映射、配置和日志页面。概览的统计数字按本轮任务筛选，任务列表保留跨批次查询。四个调度开关提交后立即显示启动或暂停进度，等待后台确认时禁用重复操作。启动超过 15 秒仍未确认时提示查看日志，不自动重发启动请求。运行概览中的“房型调价”沿用原有调价调度器。
+
 修复实店（美团 ME 灰度门店）采集暴露的 4 项问题：`meituan_ota_order_detail.room_type_name` 由 `varchar(255)` 扩至 `varchar(500)`（含 `collection_schema.py` 自动扩列检查）；`meituan_goods_price_mapping.py` 优先使用美团新版 ME 房价/日历入口（`/ebooking/merchant/product/batch-price` 与 `/ebooking/merchant/product#/index`）并保留旧 EB 入口回退，同步修复 `meituan_promotion_status` 钟点房项；`meituan_promotion_status_checks.py` 将页面等待时间由 10 秒放宽至 25 秒以兼容 ME 外壳加载慢的商旅专享价/预约发票内页；`ctrip_user_profile_data.py` 改为优先 POST 并增加一次温和重试；`config_transaction.py` 为 Windows 文件锁增加最长 2 秒短退避重试，`panel.py` 手动识别酒店参数成功后自动清除登录助手残留旧警告。
 
 修复 OTA（美团、美团推广通、携程）登录过期提醒的滞留、误消与漏报问题：`ota_login_alerts.py` 新增凭据摘要比对（不落明文）并在 `browser_cookie_import.py` 扩展导入及 `panel.py` 手动更新 Cookie 后立即清除旧告警；补齐 `meituan_video_upload_status` / `meituan_promotion_status` 冷却跳过时不误消告警的保护；补齐剩余美团/携程采集脚本与携程余额接口的明确登录页跳转 / `status=303` 信号上报；`panel_common.page()` 同步在非状态页展示顶部 OTA 登录过期提醒。

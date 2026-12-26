@@ -136,12 +136,12 @@ def config_control(settings: dict[str, Any], key: str, label: str, secret: bool)
     if secret:
         if key in SHORT_SECRET_FIELDS:
             control = (
-                f"<input type='password' name='{esc(key)}' value='' "
+                f"<input type='password' name='{esc(key)}' value='' id='field-{esc(key)}' "
                 "autocomplete='new-password' placeholder='留空则保留原值'>"
             )
         else:
             control = (
-                f"<textarea name='{esc(key)}' rows='2' "
+                f"<textarea name='{esc(key)}' rows='2' id='field-{esc(key)}' "
                 "placeholder='粘贴新值；留空则保留原值'></textarea>"
             )
         current_text = "" if current is None else str(current).strip()
@@ -151,17 +151,17 @@ def config_control(settings: dict[str, Any], key: str, label: str, secret: bool)
             text = "已配置" if current_text else "未配置"
             if current_text and key not in {"bdx.password", "quhuhu.password"}:
                 text += f" · {esc(mask(current))}"
-            secret_state = f"<div class='secret-current'>{text}</div>"
+            secret_state = f"<div class='secret-current{'' if current_text else ' pending'}'>{text}</div>"
         return (
-            f"<div class='field secret-field{pair_class}'><label>{esc(label)}</label>"
+            f"<div class='field secret-field{pair_class}'><label for='field-{esc(key)}'>{esc(label)}</label>"
             f"{secret_state}{control}</div>"
         )
 
     input_type = "number" if key in NUMBER_FIELDS else "text"
     autocomplete = " autocomplete='username'" if key in {"pms.username", "bdx.username", "quhuhu.username"} else ""
     return (
-        f"<div class='field{pair_class}'><label>{esc(label)}</label>"
-        f"<input type='{input_type}' name='{esc(key)}' value='{esc(current)}'{autocomplete}></div>"
+        f"<div class='field{pair_class}'><label for='field-{esc(key)}'>{esc(label)}</label>"
+        f"<input type='{input_type}' name='{esc(key)}' value='{esc(current)}' id='field-{esc(key)}'{autocomplete}></div>"
     )
 
 
@@ -467,12 +467,43 @@ def config_page() -> str:
         message_html += f"<div class='success'>{esc(notice)}</div>"
     if error:
         message_html += f"<div class='warning'>{esc(error)}</div>"
-    task_checks = []
-    for name in runner.TASKS:
-        checked = "checked" if (settings.get("tasks") or {}).get(name, False) else ""
-        task_checks.append(
-            f"<label class='switch-item'><input type='checkbox' name='task.{esc(name)}' {checked}>"
-            f"<span><strong>{esc(task_label(name))}</strong><small>{esc(name)}</small></span></label>"
+    grouped_tasks: dict[str, list[str]] = {}
+    for name, (platform, _, _) in runner.TASKS.items():
+        grouped_tasks.setdefault(platform, []).append(name)
+    group_meta = [
+        ("meituan", "美团采集", "MEI"),
+        ("ctrip", "携程采集", "CTRIP"),
+        ("pms", "PMS 采集", "PMS"),
+    ]
+    seen_platforms = {key for key, _, _ in group_meta}
+    for extra in grouped_tasks:
+        if extra not in seen_platforms:
+            group_meta.append((extra, extra.upper(), extra.upper()))
+    task_group_blocks = []
+    task_settings = settings.get("tasks") or {}
+    for platform_key, group_title, badge in group_meta:
+        names = grouped_tasks.get(platform_key) or []
+        if not names:
+            continue
+        enabled_in_group = sum(1 for n in names if task_settings.get(n, False))
+        checks = []
+        for name in names:
+            checked = "checked" if task_settings.get(name, False) else ""
+            checks.append(
+                f"<label class='switch-item'><input type='checkbox' name='task.{esc(name)}' {checked}>"
+                f"<span><strong>{esc(task_label(name))}</strong><small>{esc(name)}</small></span></label>"
+            )
+        task_group_blocks.append(
+            f"<div class='task-group task-group-{esc(platform_key)}' data-task-group='{esc(platform_key)}'>"
+            "<div class='task-group-head'>"
+            f"<div class='task-group-title'><span class='config-kicker'>{esc(badge)}</span>"
+            f"<h3>{esc(group_title)}</h3>"
+            f"<span class='task-group-count' data-group-count>{enabled_in_group} / {len(names)} 已启用</span></div>"
+            "<div class='task-group-actions'>"
+            "<button type='button' class='secondary compact' data-group-toggle='all'>全选</button>"
+            "<button type='button' class='secondary compact' data-group-toggle='none'>全部关闭</button>"
+            "</div></div>"
+            f"<div class='switch-grid'>{''.join(checks)}</div></div>"
         )
     sections = {section["key"]: config_section(settings, section) for section in CONFIG_SECTIONS}
     pms_cards = "".join(
@@ -485,7 +516,7 @@ def config_page() -> str:
     partners_js = json.dumps(pms_providers.DUAL_PARTNERS, ensure_ascii=False)
     default_provider = pms_providers.DEFAULT_PROVIDER
     base_group = (
-        "<section class='config-group'><div class='config-group-heading'>基础配置</div>"
+        "<section class='config-group' id='basic'><div class='config-group-heading'>基础配置</div>"
         "<div class='config-layout'>"
         f"{sections['system']}"
         "<div class='pms-config-stack'>"
@@ -493,7 +524,7 @@ def config_page() -> str:
         "</div></div></section>"
     )
     ota_group = "".join(
-        "<section class='config-group'>"
+        "<section class='config-group' id='ota'>"
         f"<div class='config-group-heading'>{title}</div>"
         f"<div class='config-layout'>{''.join(sections[key] for key in keys)}</div>"
         "</section>"
@@ -504,7 +535,7 @@ def config_page() -> str:
 <form method="post" action="/config" class="config-form">
   {message_html}
   <div class="config-groups">{grouped_sections}</div>
-  <section class="panel config-card task-switches">
+  <section class="panel config-card task-switches" id="jobs">
     <div class="config-heading">
       <div>
         <div class="config-kicker">JOBS</div>
@@ -512,7 +543,7 @@ def config_page() -> str:
         <p>关闭暂时不需要运行的采集模块。</p>
       </div>
     </div>
-    <div class="switch-grid">{''.join(task_checks)}</div>
+    <div class="task-groups">{''.join(task_group_blocks)}</div>
   </section>
   <div class="save-bar">
     <div><strong>敏感信息不会回显</strong><span>密码、Cookie 和签名 URL 留空即保留原值</span></div>

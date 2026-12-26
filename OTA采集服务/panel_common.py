@@ -6,9 +6,11 @@ import os
 import subprocess
 import sys
 from datetime import datetime
+from threading import Lock
+from time import monotonic
 from typing import Any
 
-from flask import render_template
+from flask import current_app, render_template
 
 import runner
 
@@ -115,15 +117,13 @@ def set_path(data: dict[str, Any], dotted: str, value: Any) -> None:
     cur[parts[-1]] = value
 
 
-def page(title: str, body: str, active: str = "status") -> str:
-    nav_items = [
-        ("status", "/", "状态"),
-        ("prices", "/price-tasks", "调价任务"),
-        ("promotions", "/promotion-controls", "推广管理"),
-        ("room_mappings", "/room-mappings", "房型映射"),
-        ("config", "/config", "配置"),
-        ("logs", "/logs", "日志"),
-    ]
+def page(title: str, body: str, active: str = "status", *, sidebar: str | None = None) -> str:
+    if sidebar is None:
+        try:
+            import program_update_routes
+            sidebar = program_update_routes.update_card()
+        except Exception:
+            sidebar = ""
     if active != "status":
         try:
             import ota_login_alerts
@@ -132,7 +132,7 @@ def page(title: str, body: str, active: str = "status") -> str:
                 body = render_template("ota_login_alerts.html", alerts=alerts) + body
         except Exception:
             pass
-    return render_template("base.html", title=title, body=body, active=active, nav_items=nav_items)
+    return render_template("base.html", title=title, body=body, active=active, sidebar=sidebar)
 
 
 def process_alive(pid: Any) -> bool:
@@ -146,6 +146,29 @@ def process_alive(pid: Any) -> bool:
         return False
     KERNEL32.CloseHandle(handle)
     return True
+
+
+_start_lock = Lock()
+
+
+def start_from_panel(key, launch, settings):
+    # 子进程写出首次状态前，页面刷新和重复点击都不能再拉起一个进程。
+    with _start_lock:
+        pending = current_app.extensions.setdefault("scheduler_starts", {})
+        if pending.get(key, 0) > monotonic():
+            return
+        launch(settings)
+        pending[key] = monotonic() + 15
+
+
+def scheduler_view_state(key, info, enabled):
+    pending = current_app.extensions.get("scheduler_starts", {})
+    if info.get("alive") or not enabled:
+        pending.pop(key, None)
+    deadline = pending.get(key)
+    if deadline is not None:
+        return "starting" if monotonic() < deadline else "unconfirmed"
+    return info.get("scheduler_status", "stopped") if enabled or info.get("alive") else "paused"
 
 
 def manual_scheduler_status() -> dict[str, Any]:
@@ -218,36 +241,3 @@ def run_background(args: list[str]) -> bool:
         runner.save_json(runner.STATUS_PATH, status)
         return False
     return True
-
-
-def ota_scope_panel(settings: dict[str, Any], return_to: str) -> str:
-    meituan = bool((settings.get("meituan") or {}).get("enabled", True))
-    ctrip = bool((settings.get("ctrip") or {}).get("enabled", True))
-    current = "all" if meituan and ctrip else ("meituan" if meituan else ("ctrip" if ctrip else "none"))
-    labels = {"all": "全部平台", "meituan": "仅美团", "ctrip": "仅携程", "none": "均已暂停"}
-    options = [
-        ("all", "全部平台", "美团 + 携程"),
-        ("meituan", "仅美团", "暂停携程定时采集"),
-        ("ctrip", "仅携程", "暂停美团定时采集"),
-    ]
-    buttons = []
-    for value, title, hint in options:
-        active = " active" if current == value else ""
-        pressed = "true" if active else "false"
-        buttons.append(
-            "<form method='post' action='/config/ota-scope'>"
-            f"<input type='hidden' name='scope' value='{value}'>"
-            f"<input type='hidden' name='return_to' value='{esc(return_to)}'>"
-            f"<button class='ota-scope-button{active}' aria-pressed='{pressed}'>"
-            f"<strong>{title}</strong><small>{hint}</small></button></form>"
-        )
-    state_class = "warn" if current == "none" else "good"
-    return f"""
-    <section class="panel ota-scope-panel">
-      <div class="ota-scope-header">
-        <div><h2>OTA 采集范围</h2><div class="muted">选择“运行全部”和下一轮定时任务需要采集的平台。</div></div>
-        <span class="pill {state_class}">当前：{labels[current]}</span>
-      </div>
-      <div class="ota-scope-options">{''.join(buttons)}</div>
-      <div class="muted" style="margin-top:10px">修改后立即生效，不中断正在运行的任务；各任务仍可单独手动运行。</div>
-    </section>"""

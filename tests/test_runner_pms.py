@@ -342,8 +342,9 @@ class PMSRunnerTests(unittest.TestCase):
         self.assertIn("部分失败", html)
         self.assertIn("2 成功 / 1 失败", html)
         self.assertIn("jl01.py", html)
-        self.assertIn('class="value">0 / 1</div>', html)
-        self.assertIn('class="value">1/1</div>', html)
+        self.assertIn('data-metric="success">0</strong>', html)
+        self.assertIn('data-metric="failed">1</strong>', html)
+        self.assertIn('aria-valuetext="已完成 1 项，共 1 项"', html)
 
 
 if __name__ == "__main__":
