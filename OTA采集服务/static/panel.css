@@ -149,6 +149,22 @@ pre { background: #12223d; color: #e4edff; padding: 22px; border-radius: 10px; o
 .page-logs td:first-child a:hover { color: var(--brand); }
 .page-logs h1 { flex: 1; }
 .page-logs pre { margin-bottom: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.log-panel-head, .log-detail-head { margin-bottom: 14px; }
+.filter-tabs { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.filter-tabs button {
+  background: transparent; color: var(--muted); border: 1px solid transparent;
+  padding: 5px 11px; font-size: 13px; font-weight: 550; border-radius: 8px; gap: 5px;
+}
+.filter-tabs button:hover { color: var(--brand); background: var(--tint); }
+.filter-tabs button[aria-pressed=true] { color: var(--brand); background: var(--tint); border-color: #c8daff; font-weight: 650; }
+.filter-tabs small { font-size: 11px; opacity: .82; }
+.log-tag {
+  display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 5px;
+  font-size: 11px; font-weight: 550; vertical-align: middle; background: var(--idle-bg); color: var(--idle);
+}
+.log-tag-meituan { background: #fff5d6; color: #8a5400; }
+.log-tag-ctrip { background: #e8f1ff; color: #1959c5; }
+.log-tag-pms { background: #e6f6f3; color: #0f766e; }
 @media (prefers-reduced-motion: no-preference) {
   button, a, input, select, textarea { transition: background-color .14s, color .14s, border-color .14s; }
 }

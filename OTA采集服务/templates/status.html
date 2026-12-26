@@ -1,6 +1,10 @@
 {% from 'ui.html' import icon, search %}
 {% set scopes = {'all': '全部平台', 'meituan': '仅美团', 'ctrip': '仅携程', 'none': '均已暂停'} %}
 {% set percentage = (100 * completed / total)|int if total else 0 %}
+{% set ok_count = success_count|default(completed) %}
+{% set err_count = failed_count|default(0) %}
+{% set success_pct = (100 * ok_count / total)|round(1) if total else 0 %}
+{% set done_pct = (100 * (ok_count + err_count) / total)|round(1) if total else 0 %}
 <div id="collection-status" data-refresh-ms="{{ delay }}">
   <header class="page-heading">
     <div class="heading-title">
@@ -38,7 +42,7 @@
   </div>
   <section class="panel overview" aria-label="本轮采集">
     <div class="progress-block">
-      <div class="ring" style="--percent: {{ percentage }}%" aria-hidden="true"><b>{{ percentage }}<small>%</small></b></div>
+      <div class="ring{% if err_count %} has-failed{% endif %}" style="--percent: {{ done_pct }}%; --success-end: {{ success_pct }}%" aria-hidden="true"><b>{{ percentage }}<small>%</small></b></div>
       <div>
         <div class="run-label"><h2>执行进度</h2><span class="pill {{ color }}">{{ state }}</span></div>
         <div class="fraction" role="progressbar" aria-label="采集进度" aria-valuenow="{{ percentage }}"
@@ -48,7 +52,7 @@
     </div>
     <div class="counts">
       {% for key, label, count in metrics %}
-      <button type="button" class="count count-{{ key }}" data-run-filter="{{ key }}"
+      <button type="button" class="count count-{{ key }}" data-run-filter="{{ key }}" aria-pressed="false"
               title="查看本轮{{ label }}任务" aria-controls="task-list">
         <span class="count-icon">{{ icon(key, 21) }}</span>
         <span class="count-value">{{ label }}<strong data-metric="{{ key }}">{{ count }}</strong></span>
@@ -64,12 +68,13 @@
         <span class="schedule-icon">{{ icon(job.icon, 19) }}</span>
         <h2>{{ job.title }}</h2>
         <form method="post" action="/scheduler/{{ job.key }}/{{ 'stop' if job.alive else 'start' }}">
-          <button type="submit" class="switch" role="switch" aria-checked="{{ 'true' if job.alive else 'false' }}"
+          <button type="submit" class="switch" role="switch" aria-checked="{{ 'true' if job.checked else 'false' }}"
+                  {% if job.busy %}disabled aria-busy="true"{% endif %}
                   aria-label="{{ job.action }}" title="{{ job.action }}"></button>
         </form>
       </div>
       <div class="schedule-info">
-        <span class="pill {{ job.color }}">{{ job.label }}</span>
+        <span class="pill {{ job.color }}" role="status">{{ job.label }}</span>
         <span title="{{ job.next_run or '' }}">下次{{ '执行' if job.key == 'collection' else '检查' }}
           <time>{{ job.next_run[11:] if job.next_run is string and job.next_run.startswith(today_iso ~ ' ') else job.next_run or '—' }}</time>
         </span>

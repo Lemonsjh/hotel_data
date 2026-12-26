@@ -467,12 +467,43 @@ def config_page() -> str:
         message_html += f"<div class='success'>{esc(notice)}</div>"
     if error:
         message_html += f"<div class='warning'>{esc(error)}</div>"
-    task_checks = []
-    for name in runner.TASKS:
-        checked = "checked" if (settings.get("tasks") or {}).get(name, False) else ""
-        task_checks.append(
-            f"<label class='switch-item'><input type='checkbox' name='task.{esc(name)}' {checked}>"
-            f"<span><strong>{esc(task_label(name))}</strong><small>{esc(name)}</small></span></label>"
+    grouped_tasks: dict[str, list[str]] = {}
+    for name, (platform, _, _) in runner.TASKS.items():
+        grouped_tasks.setdefault(platform, []).append(name)
+    group_meta = [
+        ("meituan", "美团采集", "MEI"),
+        ("ctrip", "携程采集", "CTRIP"),
+        ("pms", "PMS 采集", "PMS"),
+    ]
+    seen_platforms = {key for key, _, _ in group_meta}
+    for extra in grouped_tasks:
+        if extra not in seen_platforms:
+            group_meta.append((extra, extra.upper(), extra.upper()))
+    task_group_blocks = []
+    task_settings = settings.get("tasks") or {}
+    for platform_key, group_title, badge in group_meta:
+        names = grouped_tasks.get(platform_key) or []
+        if not names:
+            continue
+        enabled_in_group = sum(1 for n in names if task_settings.get(n, False))
+        checks = []
+        for name in names:
+            checked = "checked" if task_settings.get(name, False) else ""
+            checks.append(
+                f"<label class='switch-item'><input type='checkbox' name='task.{esc(name)}' {checked}>"
+                f"<span><strong>{esc(task_label(name))}</strong><small>{esc(name)}</small></span></label>"
+            )
+        task_group_blocks.append(
+            f"<div class='task-group task-group-{esc(platform_key)}' data-task-group='{esc(platform_key)}'>"
+            "<div class='task-group-head'>"
+            f"<div class='task-group-title'><span class='config-kicker'>{esc(badge)}</span>"
+            f"<h3>{esc(group_title)}</h3>"
+            f"<span class='task-group-count' data-group-count>{enabled_in_group} / {len(names)} 已启用</span></div>"
+            "<div class='task-group-actions'>"
+            "<button type='button' class='secondary compact' data-group-toggle='all'>全选</button>"
+            "<button type='button' class='secondary compact' data-group-toggle='none'>全部关闭</button>"
+            "</div></div>"
+            f"<div class='switch-grid'>{''.join(checks)}</div></div>"
         )
     sections = {section["key"]: config_section(settings, section) for section in CONFIG_SECTIONS}
     pms_cards = "".join(
@@ -512,7 +543,7 @@ def config_page() -> str:
         <p>关闭暂时不需要运行的采集模块。</p>
       </div>
     </div>
-    <div class="switch-grid">{''.join(task_checks)}</div>
+    <div class="task-groups">{''.join(task_group_blocks)}</div>
   </section>
   <div class="save-bar">
     <div><strong>敏感信息不会回显</strong><span>密码、Cookie 和签名 URL 留空即保留原值</span></div>

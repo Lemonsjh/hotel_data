@@ -15,6 +15,8 @@ from panel_common import (
     page,
     request_manual_scheduler_stop,
     run_background,
+    scheduler_view_state,
+    start_from_panel,
     start_manual_scheduler,
     status_class,
     status_label,
@@ -24,17 +26,20 @@ from panel_common import (
 
 def scheduler_card(key, title, action, icon, info, enabled, executing):
     alive = bool(info.get("alive"))
-    state = info.get("scheduler_status", "stopped") if enabled or alive else "paused"
+    state = scheduler_view_state(key, info, enabled)
+    busy = state in {"starting", "stopping"}
     labels = {
         "waiting": "定时等待", "running": "已启动", "failed": "启动失败",
-        "stopped": "未启动", "paused": "已暂停", "stopping": "等待当前任务结束",
+        "starting": "正在启动", "unconfirmed": "启动超时，请查看日志",
+        "stopped": "未启动", "paused": "已暂停", "stopping": "正在暂停",
         "collecting": "正在采集", "executing": executing,
     }
-    color = {"waiting": "good", "running": "good", "failed": "danger",
+    color = {"waiting": "good", "running": "good", "failed": "danger", "unconfirmed": "danger", "starting": "warn",
              "collecting": "warn", "executing": "warn", "stopping": "warn"}.get(state, "idle")
-    return dict(key=key, title=title, icon=icon, alive=alive, color=color,
-                label=labels.get(state, state), next_run=info.get("next_run_at"),
-                action=("暂停" if alive else "开启") + action)
+    return dict(key=key, title=title, icon=icon, alive=alive, color=color, state=state,
+                busy=busy, checked=state == "starting" if busy else alive,
+                label=labels.get(state, state), next_run=info.get("next_run_at") if alive and not busy else None,
+                action=title + labels[state] if busy else ("暂停" if alive else "开启") + action)
 
 
 def ota_scope(settings):
@@ -81,20 +86,20 @@ def register(app) -> None:
         schedulers = [
             scheduler_card("collection", "定时采集", "定时采集", "database", scheduler,
                            (settings.get("service") or {}).get("scheduler_enabled", True), "正在采集"),
-            scheduler_card("price", "定时调价", "定时调价", "prices", price_scheduler,
+            scheduler_card("price", "房型调价", "房型调价", "prices", price_scheduler,
                            (settings.get("price_scheduler") or {}).get("enabled", True), "正在调价"),
             scheduler_card("reply", "评论回复", "定时回复", "reply", reply_scheduler,
                            (settings.get("reply_scheduler") or {}).get("enabled", False), "正在回复"),
             scheduler_card("promotion", "推广控制", "推广控制", "promotions", promotion_scheduler,
                            (settings.get("promotion_scheduler") or {}).get("enabled", False), "正在执行"),
         ]
-        should_refresh = (
-            is_running or scheduler.get("scheduler_status") in {"collecting", "stopping"}
-            or any(item.get("scheduler_status") in {"executing", "stopping"}
-                   for item in (price_scheduler, reply_scheduler, promotion_scheduler))
-        )
-        waiting = scheduler.get("alive") and scheduler.get("scheduler_status") == "waiting"
-        refresh_delay = 2000 if should_refresh else 15000 if waiting or login_alerts else 0
+        states = {job["state"] for job in schedulers}
+        if "starting" in states:
+            refresh_delay = 750
+        elif is_running or states & {"running", "collecting", "executing", "stopping"}:
+            refresh_delay = 2000
+        else:
+            refresh_delay = 15000 if "waiting" in states or login_alerts else 0
         metrics = [("success", "成功", success_count), ("failed", "失败", failed_count),
                    ("running", "运行中", running_count), ("pending", "待执行", pending_count)]
         running = next((task_label(name) for name in run_names
@@ -105,7 +110,8 @@ def register(app) -> None:
             tasks=list(task_rows(tasks, settings)), warnings=runner.config_warnings(settings),
             alerts=login_alerts, state=status_label(current_status), color=status_class(current_status),
             is_running=is_running, running=running, run_names=run_names, started=status.get("last_run_started_at"),
-            metrics=metrics, total=total, completed=completed_count, status_label=status_label,
+            metrics=metrics, total=total, completed=completed_count,
+            success_count=success_count, failed_count=failed_count, status_label=status_label,
             today=today.strftime("%Y年%m月%d日"), today_iso=today.isoformat(),
         )
         if request.args.get("partial") == "1":
@@ -134,7 +140,7 @@ def register(app) -> None:
         settings = runner.load_settings()
         settings.setdefault("service", {})["scheduler_enabled"] = True
         runner.save_json(runner.CONFIG_PATH, settings)
-        start_manual_scheduler(settings)
+        start_from_panel("collection", start_manual_scheduler, settings)
         return redirect(url_for("index"))
 
     @app.post("/scheduler/collection/stop")
@@ -150,7 +156,7 @@ def register(app) -> None:
         settings = runner.load_settings()
         settings.setdefault("price_scheduler", {})["enabled"] = True
         runner.save_json(runner.CONFIG_PATH, settings)
-        start_price_scheduler(settings)
+        start_from_panel("price", start_price_scheduler, settings)
         return redirect(url_for("index"))
 
     @app.post("/scheduler/price/stop")
@@ -167,7 +173,7 @@ def register(app) -> None:
         settings = runner.load_settings()
         settings.setdefault("reply_scheduler", {})["enabled"] = True
         runner.save_json(runner.CONFIG_PATH, settings)
-        start_reply_scheduler(settings)
+        start_from_panel("reply", start_reply_scheduler, settings)
         return redirect(url_for("index"))
 
     @app.post("/scheduler/reply/stop")
@@ -184,7 +190,7 @@ def register(app) -> None:
         settings = runner.load_settings()
         settings.setdefault("promotion_scheduler", {})["enabled"] = True
         runner.save_json(runner.CONFIG_PATH, settings)
-        start_promotion_scheduler(settings)
+        start_from_panel("promotion", start_promotion_scheduler, settings)
         return redirect(url_for("index"))
 
     @app.post("/scheduler/promotion/stop")

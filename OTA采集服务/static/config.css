@@ -61,7 +61,19 @@
 .inner-details p { color: var(--muted); margin-block: 12px; font-size: 13px; }
 .advanced-grid { padding-top: 14px; }
 .advanced-login-actions { grid-column: 1/-1; }
+.page-config .shell { padding-bottom: 84px; }
 .task-switches { margin-top: 22px; }
+.task-groups { display: flex; flex-direction: column; gap: 20px; }
+.task-group + .task-group { padding-top: 18px; border-top: 1px solid var(--line); }
+.task-group-head, .task-group-title, .task-group-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.task-group-head { justify-content: space-between; margin-bottom: 12px; }
+.task-group-title h3 { margin: 0; font-size: 15px; }
+.task-group-title .config-kicker { order: 0; }
+.task-group-meituan .config-kicker { color: #885200; background: #fff2c6; }
+.task-group-ctrip .config-kicker { color: #185ac7; background: #e7f2ff; }
+.task-group-pms .config-kicker { color: #6448b1; background: #f1edfe; }
+.task-group-count { color: var(--muted); font-size: 12px; margin-left: 2px; }
+.task-group-actions button { padding: 5px 10px; font-size: 12px; }
 .switch-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px,100%), 1fr)); gap: 10px; }
 .switch-item { display: flex; align-items: center; gap: 9px; padding: 11px; border: 1px solid var(--line); border-radius: 9px; cursor: pointer; }
 .switch-item:hover { border-color: #a7bffc; background: #f7faff; }
@@ -69,9 +81,9 @@
 .switch-item strong, .switch-item small { display: block; font-size: 13px; }
 .switch-item small { color: var(--muted); font-size: 11px; margin-top: 2px; }
 .save-bar {
-  position: sticky; bottom: 14px; z-index: 5; margin-top: 18px; padding: 14px 20px; flex-wrap: wrap;
-  border: 1px solid #d7e1f3; border-radius: 12px; background: #fffffffa;
-  box-shadow: 0 8px 26px #1d3d761c; backdrop-filter: blur(12px);
+  position: sticky; bottom: 16px; z-index: 5; margin-top: 24px; padding: 13px 20px; flex-wrap: wrap;
+  border: 1px solid #cbd9f2; border-radius: 12px; background: #fffffff2;
+  box-shadow: 0 -6px 22px #15306010, 0 10px 28px #1d3d7622; backdrop-filter: blur(12px);
 }
 .save-bar strong, .save-bar span { display: block; font-size: 13px; }
 .save-bar span { color: var(--muted); font-size: 12px; margin-top: 2px; }

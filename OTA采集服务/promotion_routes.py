@@ -110,8 +110,8 @@ def render_promotion_row(item: dict[str, object], platform: str = 'meituan') -> 
     if action:
         actions = (
             f"<form method='post' action='/promotion-controls/{platform}/{esc(launch_id)}/{action}' class='inline-form'>"
-            f"<input name='confirmation' placeholder='输入 {action_label}' autocomplete='off' required>"
-            f"<button class='{css}' title='加入{action_label}队列'>{action_label}</button></form>"
+            f"<input name='confirmation' placeholder='输入 {action_label}' data-confirm-word='{action_label}' autocomplete='off' required>"
+            f"<button class='{css}' data-confirm-submit title='加入{action_label}队列'>{action_label}</button></form>"
         )
     title = (item.get('promotion_name') if platform == 'ctrip' else
              item.get('plan_name') or item.get('launch_name')) or launch_id

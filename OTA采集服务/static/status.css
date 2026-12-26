@@ -29,20 +29,28 @@
 .progress-block { gap: clamp(14px, 1.6vw, 28px); flex: none; }
 .ring {
   --size: 92px; width: var(--size); height: var(--size); display: grid; place-items: center;
-  border-radius: 50%; background: conic-gradient(var(--brand) var(--percent), #e4ecfb 0);
+  border-radius: 50%;
+  background: conic-gradient(
+    var(--brand) 0 var(--success-end, var(--percent)),
+    var(--danger) var(--success-end, var(--percent)) var(--percent),
+    #e4ecfb var(--percent) 100%
+  );
 }
 .ring b {
   width: calc(100% - 16px); aspect-ratio: 1; text-align: center; line-height: calc(var(--size) - 16px);
   background: #fbfdff; color: #1c49b8; font-size: 23px; letter-spacing: -.03em; border-radius: 50%;
 }
+.ring.has-failed b { color: #b82d35; }
 .ring small { font-size: 13px; margin-left: 1px; }
 .run-label h2 { font-size: 15px; margin: 0; }
 .fraction { font-size: 27px; font-weight: 700; margin: 2px 0; line-height: 1.4; }
 .fraction span { font-size: 15px; font-weight: 500; color: var(--muted); }
 .progress-block .meta { min-width: 170px; }
 .counts { display: grid; grid-template-columns: repeat(4,1fr); flex: 1; border-left: 1px solid var(--line); }
-.count { justify-content: center; gap: 13px; background: none; padding: 8px 3px; font-weight: 400; text-align: left; }
+.count { justify-content: center; gap: 13px; background: none; padding: 8px 6px; font-weight: 400; text-align: left; border-radius: 10px; border: 1px solid transparent; }
 .count:hover { background: #f6f9ff; }
+.count[aria-pressed=true] { background: var(--tint); border-color: #bfd4ff; }
+.count-failed[aria-pressed=true] { background: var(--danger-bg); border-color: #f4c2c7; }
 .count-icon, .schedule-icon { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 12px; }
 .count-success .count-icon, .price .schedule-icon { color: #059971; background: #e4f8f1; }
 .count-failed .count-icon { color: #e14952; background: var(--danger-bg); }

@@ -6,9 +6,11 @@ import os
 import subprocess
 import sys
 from datetime import datetime
+from threading import Lock
+from time import monotonic
 from typing import Any
 
-from flask import render_template
+from flask import current_app, render_template
 
 import runner
 
@@ -115,7 +117,13 @@ def set_path(data: dict[str, Any], dotted: str, value: Any) -> None:
     cur[parts[-1]] = value
 
 
-def page(title: str, body: str, active: str = "status", *, sidebar: str = "") -> str:
+def page(title: str, body: str, active: str = "status", *, sidebar: str | None = None) -> str:
+    if sidebar is None:
+        try:
+            import program_update_routes
+            sidebar = program_update_routes.update_card()
+        except Exception:
+            sidebar = ""
     if active != "status":
         try:
             import ota_login_alerts
@@ -138,6 +146,29 @@ def process_alive(pid: Any) -> bool:
         return False
     KERNEL32.CloseHandle(handle)
     return True
+
+
+_start_lock = Lock()
+
+
+def start_from_panel(key, launch, settings):
+    # 子进程写出首次状态前，页面刷新和重复点击都不能再拉起一个进程。
+    with _start_lock:
+        pending = current_app.extensions.setdefault("scheduler_starts", {})
+        if pending.get(key, 0) > monotonic():
+            return
+        launch(settings)
+        pending[key] = monotonic() + 15
+
+
+def scheduler_view_state(key, info, enabled):
+    pending = current_app.extensions.get("scheduler_starts", {})
+    if info.get("alive") or not enabled:
+        pending.pop(key, None)
+    deadline = pending.get(key)
+    if deadline is not None:
+        return "starting" if monotonic() < deadline else "unconfirmed"
+    return info.get("scheduler_status", "stopped") if enabled or info.get("alive") else "paused"
 
 
 def manual_scheduler_status() -> dict[str, Any]:

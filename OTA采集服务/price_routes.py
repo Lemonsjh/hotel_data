@@ -8,7 +8,7 @@ from flask import redirect, request, url_for
 
 import price_tasks
 import runner
-from panel_common import esc, get_path, page, process_alive
+from panel_common import esc, get_path, page, process_alive, scheduler_view_state, start_from_panel
 from settings_validation import optional_int
 
 
@@ -72,18 +72,24 @@ def register(app) -> None:
         if error:
             messages += f"<div class='warning'>{esc(error)}</div>"
 
-        scheduler_state = scheduler["scheduler_status"]
+        scheduler_state = scheduler_view_state("price", scheduler, scheduler_cfg.get("enabled", True))
         scheduler_labels = {
+            "starting": "正在启动",
+            "unconfirmed": "启动超时，请查看日志",
+            "paused": "已停用",
             "waiting": "定时等待",
             "executing": "正在执行调价",
             "stopping": "当前任务完成后停止",
             "failed": "启动失败",
             "stopped": "已停用",
         }
-        scheduler_class = "danger" if scheduler_state == "failed" else (
-            "warn" if scheduler_state in {"executing", "stopping"} else ("good" if scheduler_state == "waiting" else "idle")
+        scheduler_class = "danger" if scheduler_state in {"failed", "unconfirmed"} else (
+            "warn" if scheduler_state in {"executing", "starting", "stopping"} else ("good" if scheduler_state == "waiting" else "idle")
         )
-        if scheduler["alive"]:
+        if scheduler_state in {"starting", "stopping"}:
+            label = "正在启动" if scheduler_state == "starting" else "正在暂停"
+            scheduler_action = f"<button disabled aria-busy='true'>{label}</button>"
+        elif scheduler["alive"]:
             scheduler_action = "<form method='post' action='/price-scheduler/stop'><button class='secondary'>停用定时调价</button></form>"
         else:
             scheduler_action = "<form method='post' action='/price-scheduler/start'><button>启用定时调价</button></form>"
@@ -153,8 +159,8 @@ def register(app) -> None:
                     <button class="secondary">取消</button>
                   </form>
                   <form method="post" action="/price-tasks/{esc(platform)}/{task_id}/execute" class="inline-form">
-                    <input name="confirmation" placeholder="输入 确认执行" autocomplete="off" required>
-                    <button class="danger">真实执行</button>
+                    <input name="confirmation" placeholder="输入 确认执行" data-confirm-word="确认执行" autocomplete="off" required>
+                    <button class="danger" data-confirm-submit>真实执行</button>
                   </form>
                 </div>
                 """
@@ -187,7 +193,7 @@ def register(app) -> None:
           </div>
         </section>
         """
-        refresh_script = "<script>setTimeout(() => location.reload(), 2000);</script>" if scheduler_state in {"executing", "stopping"} else ""
+        refresh_script = "<script>setTimeout(() => location.reload(), 2000);</script>" if scheduler_state in {"starting", "executing", "stopping"} else ""
         return page("调价任务", body + refresh_script, "prices")
 
     @app.post("/price-scheduler/start")
@@ -196,8 +202,8 @@ def register(app) -> None:
             settings = runner.load_settings()
             settings.setdefault("price_scheduler", {})["enabled"] = True
             runner.save_json(runner.CONFIG_PATH, settings)
-            start_price_scheduler(settings)
-            return redirect(url_for("price_task_page", notice="定时调价执行器已启动"))
+            start_from_panel("price", start_price_scheduler, settings)
+            return redirect(url_for("price_task_page"))
         except Exception as exc:
             return redirect(url_for("price_task_page", error=str(exc)))
 
