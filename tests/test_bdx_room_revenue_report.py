@@ -33,7 +33,9 @@ class RoomRevenueReportTests(unittest.TestCase):
                                              ("00002", Decimal("80"), "其他")],
                   ("101", "示例客人", "房租调整"): [("00001", Decimal("-10"), "甲"),
                                                ("00002", Decimal("-10"), "乙")]}
-        rows = report.make_rows([STAY], ledger, "demo", "示例酒店", DAY, SNAPSHOT)
+        checkout = datetime(2026, 12, 3, 14)
+        rows = report.make_rows([{**STAY, "checkout_time": checkout}], ledger, "demo", "示例酒店", DAY, SNAPSHOT)
+        self.assertEqual([row["checkout_time"] for row in rows], [checkout, checkout])
         self.assertEqual([(row["room_nights"], row["room_fee"], row["operator_name"]) for row in rows], [
             (Decimal("0.50"), Decimal("120"), "夜审"), (Decimal(0), Decimal("-10"), None),
         ])
@@ -43,6 +45,13 @@ class RoomRevenueReportTests(unittest.TestCase):
     def test_same_room_other_stay_is_not_merged_without_account(self):
         with self.assertRaisesRegex(ValueError, "无法区分"):
             report.make_rows([STAY, {**STAY, "guest_name": "另一住客"}], {}, "demo", "示例酒店", DAY, SNAPSHOT)
+
+    def test_conflicting_checkout_times_keep_fees_without_guessing_time(self):
+        stay = {**STAY, "checkin_no": "00001", "charges": {"夜租": Decimal("60")}}
+        stays = [{**stay, "checkout_time": SNAPSHOT.replace(hour=h)} for h in (11, 14)]
+        row, = report.make_rows(stays, {}, "demo", "示例酒店", DAY, SNAPSHOT)
+        self.assertEqual(row["room_fee"], Decimal("120"))
+        self.assertIsNone(row["checkout_time"])
 
     def test_distinct_native_checkin_numbers_preserve_both_zero_fee_stays(self):
         first = {**STAY, "charges": {}, "checkin_no": "00001"}

@@ -43,11 +43,20 @@ class RentDetailTests(unittest.TestCase):
         self.assertEqual(rows[0], {
             "room_no": "001", "room_type_name": "测试大床房", "guest_name": "测试宾客", "customer_source": "散客",
             "company_name": "测试旅行社", "checkin_no": None, "checkin_time": datetime(2026, 11, 29, 0, 16),
+            "checkout_time": datetime(2026, 12, 2, 14),
             "room_daily_price": Decimal("160.00"), "room_nights": Decimal("1.50"),
             "charges": {"夜租": Decimal("165.00"), "房租调整": Decimal("-5.00")},
         })
         self.assertEqual(rows[1]["room_nights"], Decimal(0))
+        self.assertIsNone(rows[1]["checkout_time"])
         self.assertEqual(rows[1]["charges"], {"钟点房": Decimal("50.00")})
+
+    def test_checkout_date_wrapped_by_report_viewer(self):
+        stay = {1: "001", 2: "测试房", 8: "2026年12月3日 7:59"}
+        total = {0: "全部合计：", 2: "房租小计：0.00"}
+        html = page(1, 1, stay, total).replace("日 7:59", "日<br>7:59")
+        rows = _parse_rent_detail([html], DAY, HOTEL)
+        self.assertEqual(rows[0]["checkout_time"], datetime(2026, 12, 3, 7, 59))
 
     def test_empty_stays_require_report_specific_zero_total(self):
         self.assertEqual(_parse_rent_detail([page(1, 1, {0: "全部合计：", 2: "房租小计：0.00"})], DAY, HOTEL), [])

@@ -54,6 +54,7 @@ def make_rows(stays, entries, hotel_id, hotel_name, day, snapshot):
                 "hotel_id": hotel_id, "hotel_name": hotel_name, "source_platform": SOURCE, "business_date": day,
                 "room_no": room, "room_type_name": stay["room_type_name"], "guest_name": guest,
                 "customer_source": stay["customer_source"], "checkin_time": stay["checkin_time"],
+                "checkout_time": stay.get("checkout_time"),
                 "room_daily_price": stay["room_daily_price"] if primary_charge else None, "stay_type": stay_type,
                 "charge_subject": subject, "room_nights": stay["room_nights"] if primary_charge else Decimal(0),
                 "room_fee": fee, "operator_name": operator, "order_id": checkin_no, "source_payment_id": "",
@@ -67,6 +68,8 @@ def make_rows(stays, entries, hotel_id, hotel_name, day, snapshot):
                     raise ValueError(f"北斗星 RS01 {day} 同房同科目存在无法区分的住宿明细，保留原数据")
                 previous["room_fee"] += row["room_fee"]
                 previous["room_nights"] += row["room_nights"]
+                if previous["checkout_time"] != row["checkout_time"]:
+                    previous["checkout_time"] = None
                 if previous["operator_name"] != operator:
                     previous["operator_name"] = None
             else:

@@ -39,12 +39,14 @@ def _stay_row(row, columns, markup):
     if not stay["room_no"] or not stay["room_type_name"]:
         raise ValueError("房租明细缺少房号或房型")
     stay["checkin_no"] = _checkin_no(markup, stay["room_no"])
-    checkin = row.get(columns["入住日期"])
+    for label, field in (("入住", "checkin_time"), ("离店", "checkout_time")):
+        value = row.get(columns.get(label + "日期"))
+        try:
+            # 查看器可能用空格或换行标签分隔日期和时间。
+            stay[field] = datetime.strptime(value.replace(" ", ""), "%Y年%m月%d日%H:%M") if value else None
+        except ValueError:
+            raise ValueError(f"房租明细{label}时间无效") from None
     price = row.get(columns["房价"])
-    try:
-        stay["checkin_time"] = datetime.strptime(checkin, "%Y年%m月%d日 %H:%M") if checkin else None
-    except ValueError:
-        raise ValueError("房租明细入住时间无效") from None
     stay["room_daily_price"] = _number(price) if price else None
     stay["room_nights"] = _number(row.get(columns["间夜"], "0"))
     stay["charges"] = {subject: _number(row[columns[subject]]) for subject in SUBJECTS if columns[subject] in row}
